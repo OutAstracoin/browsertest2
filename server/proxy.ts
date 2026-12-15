@@ -10,6 +10,7 @@ import {
   normalizeMockResponseHeaders,
 } from '../src/shared/mockRules';
 import { injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
+import { applyProxyHeaderRules } from '../src/shared/proxyHeaders';
 import { applyPluginNetworkRules, buildProfileExtraHeaders, validateUpstreamProxy } from '../src/shared/rules';
 import { buildNodeTlsOptions, getActiveCertificatePins } from '../src/shared/tls';
 import { createPinnedCheckServerIdentity } from './tlsPinning';
@@ -19,6 +20,7 @@ import type {
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyHeaderRule,
   UpstreamProxyConfig,
 } from '../src/shared/types';
 
@@ -66,18 +68,21 @@ export class MiddlemanProxyServer extends EventEmitter {
   private getPlugins: () => PluginDefinition[];
   private getOAuthTokens: () => OAuthTokenEntry[];
   private getMockRules: () => MockRule[];
+  private getProxyHeaderRules: () => ProxyHeaderRule[];
 
   constructor(
     getProfile: () => BrowserProfile,
     getPlugins: () => PluginDefinition[],
     getOAuthTokens: () => OAuthTokenEntry[] = () => [],
     getMockRules: () => MockRule[] = () => [],
+    getProxyHeaderRules: () => ProxyHeaderRule[] = () => [],
   ) {
     super();
     this.getProfile = getProfile;
     this.getPlugins = getPlugins;
     this.getOAuthTokens = getOAuthTokens;
     this.getMockRules = getMockRules;
+    this.getProxyHeaderRules = getProxyHeaderRules;
   }
 
   public async start(): Promise<number> {
@@ -161,9 +166,21 @@ export class MiddlemanProxyServer extends EventEmitter {
     const oauthTokens = this.getOAuthTokens();
     const oauthOutcome = injectOAuthTokenHeader(parsedUrl.toString(), mergedHeaders, oauthTokens);
 
-    const ruleOutcome = applyPluginNetworkRules(parsedUrl.toString(), oauthOutcome.headers, plugins);
+    const persistentHeaderOutcome = applyProxyHeaderRules(
+      parsedUrl.toString(),
+      oauthOutcome.headers,
+      this.getProxyHeaderRules(),
+    );
+
+    const ruleOutcome = applyPluginNetworkRules(parsedUrl.toString(), persistentHeaderOutcome.headers, plugins);
     if (oauthOutcome.matchedToken && !ruleOutcome.tags.includes(`OAuth:${oauthOutcome.matchedToken.name}`)) {
       ruleOutcome.tags.push(`OAuth:${oauthOutcome.matchedToken.name}`);
+    }
+    for (const hdrRule of persistentHeaderOutcome.matchedRules) {
+      const tag = `Hdr:${hdrRule.name}`;
+      if (!ruleOutcome.tags.includes(tag)) {
+        ruleOutcome.tags.push(tag);
+      }
     }
     if (ruleOutcome.blocked) {
       const durationMs = Date.now() - startMs;

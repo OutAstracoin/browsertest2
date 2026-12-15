@@ -262,6 +262,20 @@ export interface MockRule {
   updatedAt: string;
 }
 
+export type ProxyHeaderScope = 'all' | 'domain';
+
+export interface ProxyHeaderRule {
+  id: string;
+  name: string;
+  value: string;
+  scope: ProxyHeaderScope;
+  domainPattern: string;
+  enabled: boolean;
+  overwrite: boolean;
+  note?: string;
+  updatedAt: string;
+}
+
 export interface WorkspaceSnapshot {
   version: number;
   activeProfileId: string;
@@ -277,6 +291,7 @@ export interface WorkspaceSnapshot {
   interceptorConfig?: RequestInterceptorConfig;
   oauthTokens?: OAuthTokenEntry[];
   mockRules?: MockRule[];
+  proxyHeaderRules?: ProxyHeaderRule[];
 }
 
 export interface OAuthTokenEntry {

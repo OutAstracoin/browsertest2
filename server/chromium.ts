@@ -10,6 +10,7 @@ import {
   normalizeMockResponseHeaders,
 } from '../src/shared/mockRules';
 import { injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
+import { applyProxyHeaderRules } from '../src/shared/proxyHeaders';
 import {
   buildExtensionInitScripts,
   buildPrivacyInitScript,
@@ -33,6 +34,7 @@ import type {
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyHeaderRule,
   RequestInterceptorConfig,
   SavedSessionState,
   ScrapeConfig,
@@ -88,6 +90,7 @@ export class ChromiumEngine extends EventEmitter {
   private readonly interceptor: RequestInterceptorManager;
   private oauthTokens: OAuthTokenEntry[];
   private mockRules: MockRule[];
+  private proxyHeaderRules: ProxyHeaderRule[];
   private extensions: ChromiumExtension[];
   private isMacroRecording = false;
   private isAutomationRunning = false;
@@ -108,6 +111,7 @@ export class ChromiumEngine extends EventEmitter {
     initialInterceptorConfig?: RequestInterceptorConfig;
     initialOAuthTokens?: OAuthTokenEntry[];
     initialMockRules?: MockRule[];
+    initialProxyHeaderRules?: ProxyHeaderRule[];
     initialExtensions: ChromiumExtension[];
   }) {
     super();
@@ -125,6 +129,7 @@ export class ChromiumEngine extends EventEmitter {
     });
     this.oauthTokens = options.initialOAuthTokens || [];
     this.mockRules = options.initialMockRules || [];
+    this.proxyHeaderRules = options.initialProxyHeaderRules || [];
     this.extensions = options.initialExtensions;
   }
 
@@ -942,6 +947,8 @@ export class ChromiumEngine extends EventEmitter {
         }
 
         const oauthOutcome = injectOAuthTokenHeader(reqUrl, req?.headers || {}, this.oauthTokens);
+        const headerOutcome = applyProxyHeaderRules(reqUrl, oauthOutcome.headers, this.proxyHeaderRules);
+        const effectiveHeaders = headerOutcome.headers;
 
         // Evaluate enabled Mock Rules (works cleanly for both loopback HTTP and HTTPS targets)
         const matchedMock = matchMockRule(reqUrl, reqMethod, this.mockRules);
@@ -985,11 +992,14 @@ export class ChromiumEngine extends EventEmitter {
               route: `Mock Rule · ${matchedMock.name}`,
               durationMs: Date.now() - mockStart,
               sizeBytes: Buffer.byteLength(bodyStr, 'utf8'),
-              requestHeaders: redactAuthorizationHeaders(oauthOutcome.headers),
+              requestHeaders: redactAuthorizationHeaders(effectiveHeaders),
               responseHeaders: headersMap,
               requestBody: typeof req?.postData === 'string' ? req.postData.slice(0, 2000) : undefined,
               responseBodySnippet: bodyStr.slice(0, 4000),
-              pluginTags: [`Mock:${matchedMock.name}`],
+              pluginTags: [
+                ...headerOutcome.matchedRules.map((r) => `Hdr:${r.name}`),
+                `Mock:${matchedMock.name}`,
+              ],
             } satisfies NetworkLogEntry);
           }
 
@@ -1010,17 +1020,17 @@ export class ChromiumEngine extends EventEmitter {
             method: reqMethod,
             url: reqUrl,
             resourceType,
-            headers: oauthOutcome.headers,
+            headers: effectiveHeaders,
             postData: typeof req?.postData === 'string' ? req.postData : undefined,
           };
           await this.interceptor.pauseRequest(item, cdp);
           return;
         }
 
-        if (oauthOutcome.matchedToken) {
+        if (oauthOutcome.matchedToken || headerOutcome.matchedRules.length > 0) {
           await cdp.send('Fetch.continueRequest', {
             requestId,
-            headers: Object.entries(oauthOutcome.headers)
+            headers: Object.entries(effectiveHeaders)
               .filter(([k]) => k.trim().length > 0)
               .map(([name, value]) => ({ name, value: String(value) })),
           });
@@ -1199,11 +1209,12 @@ export class ChromiumEngine extends EventEmitter {
       tab.extensionScriptId = addedExt?.identifier || null;
     }
 
-    // Enable or disable CDP Fetch for Request Interceptor, Mock Rules, OAuth Vault injection, or Script URL blocking
+    // Enable or disable CDP Fetch for Request Interceptor, Mock Rules, OAuth Vault, Persistent Headers, or Script URL blocking
     const hasActiveOAuth = this.oauthTokens.some((t) => t.enabled && t.accessToken.trim().length > 0);
     const hasActiveMock = this.mockRules.some((r) => r.enabled && r.urlPattern.trim().length > 0);
+    const hasActiveProxyHeaders = this.proxyHeaderRules.some((r) => r.enabled && r.name.trim().length > 0);
     try {
-      if (this.interceptor.isEnabled() || hasActiveOAuth || hasActiveMock) {
+      if (this.interceptor.isEnabled() || hasActiveOAuth || hasActiveMock || hasActiveProxyHeaders) {
         await tab.cdp.send('Fetch.enable', {
           patterns: [{ urlPattern: '*', requestStage: 'Request' }],
         });
@@ -1252,6 +1263,7 @@ export class ChromiumEngine extends EventEmitter {
     interceptorConfig?: RequestInterceptorConfig;
     oauthTokens?: OAuthTokenEntry[];
     mockRules?: MockRule[];
+    proxyHeaderRules?: ProxyHeaderRule[];
     extensions?: ChromiumExtension[];
   }): Promise<void> {
     if (options.scrapeConfig) this.scrapeConfig = options.scrapeConfig;
@@ -1261,6 +1273,7 @@ export class ChromiumEngine extends EventEmitter {
     }
     if (options.oauthTokens) this.oauthTokens = options.oauthTokens;
     if (options.mockRules) this.mockRules = options.mockRules;
+    if (options.proxyHeaderRules) this.proxyHeaderRules = options.proxyHeaderRules;
     if (options.extensions) this.extensions = options.extensions;
     for (const tab of this.tabs) {
       await this.applySettingsToTab(tab);

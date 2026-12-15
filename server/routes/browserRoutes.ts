@@ -75,6 +75,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
           interceptorConfig: snap.interceptorConfig,
           oauthTokens: snap.oauthTokens,
           mockRules: snap.mockRules,
+          proxyHeaderRules: snap.proxyHeaderRules,
           extensions: snap.extensions,
         });
         broadcastWs({ type: 'state-sync', payload: getStatePayload() });
@@ -97,6 +98,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
         interceptorConfig: snap.interceptorConfig,
         oauthTokens: snap.oauthTokens,
         mockRules: snap.mockRules,
+        proxyHeaderRules: snap.proxyHeaderRules,
         extensions: snap.extensions,
       });
       await chromium.applyProfileSettings(getActiveProfile(), snap.plugins);

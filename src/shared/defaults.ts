@@ -1,3 +1,4 @@
+import { sanitizeProxyHeaderRules } from './proxyHeaders';
 import { ALL_ASSET_CATEGORIES, DEFAULT_MAX_ASSET_SIZE_KB, normalizeScrapeConfig } from './scrapeAssets';
 import { sanitizeCertificatePins } from './tls';
 import type {
@@ -8,6 +9,7 @@ import type {
   MockRule,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyHeaderRule,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScriptMonitorConfig,
@@ -558,6 +560,10 @@ export function createDefaultMockRules(): MockRule[] {
   ];
 }
 
+export function createDefaultProxyHeaderRules(): ProxyHeaderRule[] {
+  return [];
+}
+
 export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
   const profiles = createDefaultProfiles();
   return {
@@ -575,6 +581,7 @@ export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
     interceptorConfig: createDefaultInterceptorConfig(),
     oauthTokens: createDefaultOAuthTokens(),
     mockRules: createDefaultMockRules(),
+    proxyHeaderRules: createDefaultProxyHeaderRules(),
   };
 }
 
@@ -615,6 +622,7 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
     interceptorConfig: ws.interceptorConfig || createDefaultInterceptorConfig(),
     oauthTokens: Array.isArray(ws.oauthTokens) ? ws.oauthTokens : createDefaultOAuthTokens(),
     mockRules: Array.isArray(ws.mockRules) ? ws.mockRules : createDefaultMockRules(),
+    proxyHeaderRules: sanitizeProxyHeaderRules(ws.proxyHeaderRules),
   };
 }
 

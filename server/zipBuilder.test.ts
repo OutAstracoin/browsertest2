@@ -121,6 +121,7 @@ test('ScrapeLogger captures assets, deduplicates, blocks SVG raster preview, and
       {
         id: 'net-1',
         timestamp: new Date().toISOString(),
+        direction: 'received',
         method: 'GET',
         url: 'http://127.0.0.1:3000/api/items',
         status: 200,
@@ -184,8 +185,10 @@ test('ScrapeLogger captures assets, deduplicates, blocks SVG raster preview, and
 
     // Ensure sensitive bearer token was redacted in exported network payloads JSON
     const netJson = byPath.get('data/network-payloads.json')!.content.toString('utf8');
+    const netRows = JSON.parse(netJson) as Array<{ headers: Record<string, string> }>;
     assert.equal(netJson.includes('super-secret-token-12345'), false);
-    assert.ok(netJson.includes('[REDACTED]'));
+    assert.ok(netRows[0].headers.authorization);
+    assert.notEqual(netRows[0].headers.authorization, 'Bearer super-secret-token-12345');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

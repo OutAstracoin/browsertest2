@@ -4,6 +4,7 @@ import path from 'node:path';
 import { createDefaultTlsFingerprint, normalizeWorkspaceSnapshot } from '../../src/shared/defaults';
 import { normalizeInterceptorConfig } from '../../src/shared/interceptor';
 import { clampMockDelayMs, clampMockStatusCode, validateMockRulePattern } from '../../src/shared/mockRules';
+import { validateProxyHeaderRule } from '../../src/shared/proxyHeaders';
 import { shouldScrapeUrl } from '../../src/shared/rules';
 import { normalizeScrapeConfig } from '../../src/shared/scrapeAssets';
 import { sanitizeCertificatePins } from '../../src/shared/tls';
@@ -12,6 +13,8 @@ import type {
   InterceptorResolution,
   MockRule,
   OAuthTokenEntry,
+  ProxyHeaderRule,
+  ProxyHeaderScope,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScrapeZipExportOptions,
@@ -35,6 +38,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     wsConnectionsMap,
     getActiveProfile,
     getScrapeConfig,
+    getProxyHeaderRules,
     getExtensions,
     getStatePayload,
     broadcastWs,
@@ -491,6 +495,114 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
         res.json({ workspace: nextWorkspace });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete mock rule' });
+      }
+    }),
+  );
+
+  // Persistent Proxy Header Injection Routes
+  app.get('/api/proxy-headers', (_req, res) => {
+    res.json({ proxyHeaderRules: getProxyHeaderRules() });
+  });
+
+  app.post(
+    '/api/proxy-headers',
+    asyncRoute(async (req, res) => {
+      try {
+        const body = req.body as Partial<ProxyHeaderRule>;
+        const scope: ProxyHeaderScope = body.scope === 'domain' ? 'domain' : 'all';
+        const validation = validateProxyHeaderRule({
+          name: body.name,
+          value: body.value,
+          scope,
+          domainPattern: body.domainPattern,
+        });
+        if (!validation.valid) {
+          res.status(400).json({ error: validation.error || 'Invalid proxy header rule' });
+          return;
+        }
+
+        const rule: ProxyHeaderRule = {
+          id:
+            typeof body.id === 'string' && body.id.trim()
+              ? body.id.trim()
+              : `phdr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: (body.name || '').trim(),
+          value: typeof body.value === 'string' ? body.value : '',
+          scope,
+          domainPattern: scope === 'domain' ? validation.normalizedDomainPattern : '',
+          enabled: body.enabled !== false,
+          overwrite: body.overwrite !== false,
+          note: typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 160) : undefined,
+          updatedAt: new Date().toISOString(),
+        };
+
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          const list = base.proxyHeaderRules || [];
+          const exists = list.some((item) => item.id === rule.id);
+          return {
+            ...base,
+            proxyHeaderRules: exists ? list.map((item) => (item.id === rule.id ? rule : item)) : [rule, ...list],
+          };
+        });
+
+        await chromium.updateRuntimePolicies({ proxyHeaderRules: nextWorkspace.proxyHeaderRules });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace, rule });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save proxy header rule' });
+      }
+    }),
+  );
+
+  app.delete(
+    '/api/proxy-headers/:id',
+    asyncRoute(async (req, res) => {
+      try {
+        const targetId = String(req.params.id || '');
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          return {
+            ...base,
+            proxyHeaderRules: (base.proxyHeaderRules || []).filter((item) => item.id !== targetId),
+          };
+        });
+        await chromium.updateRuntimePolicies({ proxyHeaderRules: nextWorkspace.proxyHeaderRules });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete proxy header rule' });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/proxy-headers/bulk',
+    asyncRoute(async (req, res) => {
+      try {
+        const action = String(req.body?.action || '');
+        if (!['enable-all', 'disable-all', 'clear'].includes(action)) {
+          res.status(400).json({ error: 'Unsupported bulk action' });
+          return;
+        }
+        const now = new Date().toISOString();
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          const list = base.proxyHeaderRules || [];
+          const updated =
+            action === 'clear'
+              ? []
+              : list.map((item) => ({ ...item, enabled: action === 'enable-all', updatedAt: now }));
+          return {
+            ...base,
+            proxyHeaderRules: updated,
+          };
+        });
+        await chromium.updateRuntimePolicies({ proxyHeaderRules: nextWorkspace.proxyHeaderRules });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update proxy header rules' });
       }
     }),
   );

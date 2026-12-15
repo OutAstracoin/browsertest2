@@ -8,6 +8,7 @@ import type {
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyHeaderRule,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScriptMonitorConfig,
@@ -53,6 +54,7 @@ export interface WorkbenchContext {
   getInterceptorConfig: () => RequestInterceptorConfig;
   getOAuthTokens: () => OAuthTokenEntry[];
   getMockRules: () => MockRule[];
+  getProxyHeaderRules: () => ProxyHeaderRule[];
   getExtensions: () => ChromiumExtension[];
   getStatePayload: () => StatePayload;
   broadcastWs: (message: { type: string; payload: unknown }) => void;

@@ -13,6 +13,7 @@ import {
   createDefaultLoadTestSuites,
   createDefaultMockRules,
   createDefaultOAuthTokens,
+  createDefaultProxyHeaderRules,
   createDefaultScrapeConfig,
   createDefaultScriptMonitorConfig,
   createInitialWorkspaceSnapshot,
@@ -42,6 +43,7 @@ import type {
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyHeaderRule,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScrapeZipExportOptions,
@@ -472,6 +474,7 @@ export default function App() {
   const interceptorConfig = workspace.interceptorConfig || createDefaultInterceptorConfig();
   const oauthTokens = workspace.oauthTokens || createDefaultOAuthTokens();
   const mockRules = workspace.mockRules || createDefaultMockRules();
+  const proxyHeaderRules = workspace.proxyHeaderRules || createDefaultProxyHeaderRules();
   const graphqlOperations = useMemo(() => extractGraphQLTraffic(networkLogs), [networkLogs]);
   const securityFindingsCount = useMemo(
     () => runSecurityVulnerabilityScan({ networkLogs, cookies, oauthTokens }).summary.totalFindings,
@@ -857,6 +860,48 @@ export default function App() {
                 }
                 interceptorConfig={interceptorConfig}
                 pendingIntercepts={pendingIntercepts}
+                proxyHeaderRules={proxyHeaderRules}
+                onSaveProxyHeader={async (rule: Partial<ProxyHeaderRule>) => {
+                  const res = await apiJson<{ workspace: WorkspaceSnapshot; rule: ProxyHeaderRule }>(
+                    '/api/proxy-headers',
+                    {
+                      method: 'POST',
+                      body: JSON.stringify(rule),
+                    },
+                  );
+                  applyWorkspaceSnapshot(res.workspace);
+                  showToast(
+                    res.rule.enabled
+                      ? `Persistent header "${res.rule.name}" active for ${res.rule.scope === 'all' ? 'all proxy requests' : res.rule.domainPattern}.`
+                      : `Paused persistent header "${res.rule.name}".`,
+                  );
+                }}
+                onDeleteProxyHeader={async (id: string) => {
+                  const res = await apiJson<{ workspace: WorkspaceSnapshot }>(
+                    `/api/proxy-headers/${encodeURIComponent(id)}`,
+                    { method: 'DELETE' },
+                  );
+                  applyWorkspaceSnapshot(res.workspace);
+                  showToast('Deleted persistent proxy header rule.');
+                }}
+                onBulkProxyHeaders={async (action: 'enable-all' | 'disable-all' | 'clear') => {
+                  const res = await apiJson<{ workspace: WorkspaceSnapshot }>('/api/proxy-headers/bulk', {
+                    method: 'POST',
+                    body: JSON.stringify({ action }),
+                  });
+                  applyWorkspaceSnapshot(res.workspace);
+                  showToast(
+                    action === 'clear'
+                      ? 'Cleared all persistent proxy header rules.'
+                      : action === 'enable-all'
+                        ? 'Enabled all persistent proxy header rules.'
+                        : 'Paused all persistent proxy header rules.',
+                  );
+                }}
+                onVerifyProxyHeaders={() => {
+                  void handleNavigate('/sandbox/privacy-probe');
+                  showToast('Navigated to Privacy & Header Echo Probe — inspect Network tab to verify injected headers.');
+                }}
                 onUpdateInterceptorConfig={async (cfg: RequestInterceptorConfig) => {
                   const prevEnabled = interceptorConfig.enabled;
                   const res = await apiJson<{ workspace: WorkspaceSnapshot; pendingIntercepts: InterceptedRequest[] }>(

@@ -17,6 +17,7 @@ import {
   FileTerminal,
   BarChart3,
   GitCompare,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { networkEntryToCurlBash } from '../shared/curl';
 import type { ParsedGraphQLTrafficItem } from '../shared/graphql';
@@ -26,12 +27,14 @@ import type {
   InterceptedRequest,
   InterceptorResolution,
   NetworkLogEntry,
+  ProxyHeaderRule,
   RequestInterceptorConfig,
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
 } from '../shared/types';
 import { HttpCompareModal } from './HttpCompareModal';
 import { NetworkWaterfallChart } from './NetworkWaterfallChart';
+import { ProxyHeadersPanel } from './ProxyHeadersPanel';
 
 const GraphQLInspectorPanel = lazy(() =>
   import('./GraphQLInspectorPanel').then((m) => ({ default: m.GraphQLInspectorPanel })),
@@ -54,6 +57,11 @@ interface InspectorPanelProps {
   upstreamLabel: string;
   interceptorConfig: RequestInterceptorConfig;
   pendingIntercepts: InterceptedRequest[];
+  proxyHeaderRules: ProxyHeaderRule[];
+  onSaveProxyHeader: (rule: Partial<ProxyHeaderRule>) => Promise<void>;
+  onDeleteProxyHeader: (id: string) => Promise<void>;
+  onBulkProxyHeaders: (action: 'enable-all' | 'disable-all' | 'clear') => Promise<void>;
+  onVerifyProxyHeaders?: () => void;
   onUpdateInterceptorConfig: (cfg: RequestInterceptorConfig) => Promise<void>;
   onResolveIntercept: (requestId: string, resolution: InterceptorResolution) => Promise<void>;
   onForwardAllIntercepts: () => Promise<void>;
@@ -107,6 +115,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   upstreamLabel,
   interceptorConfig,
   pendingIntercepts,
+  proxyHeaderRules,
+  onSaveProxyHeader,
+  onDeleteProxyHeader,
+  onBulkProxyHeaders,
+  onVerifyProxyHeaders,
   onUpdateInterceptorConfig,
   onResolveIntercept,
   onForwardAllIntercepts,
@@ -123,7 +136,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onClearCookies,
   onClearLogs,
 }) => {
-  const [subTab, setSubTab] = useState<'network' | 'interceptor' | 'graphql' | 'websocket' | 'cookies' | 'console'>('network');
+  const [subTab, setSubTab] = useState<'network' | 'headers' | 'interceptor' | 'graphql' | 'websocket' | 'cookies' | 'console'>('network');
+  const activeProxyHeaderCount = useMemo(
+    () => proxyHeaderRules.filter((r) => r.enabled).length,
+    [proxyHeaderRules],
+  );
   const [networkView, setNetworkView] = useState<'table' | 'waterfall'>('table');
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<string>('ALL');
@@ -289,6 +306,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </button>
           <button
             type="button"
+            data-testid="inspector-headers-tab"
+            onClick={() => setSubTab('headers')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[11px] font-mono uppercase whitespace-nowrap border-t-2 transition-colors ${
+              subTab === 'headers'
+                ? 'bg-[var(--surface)] text-[var(--ink)] font-bold border-t-[var(--accent)] border-x border-x-[var(--border-strong)]'
+                : 'border-t-transparent text-[var(--ink-muted)] hover:text-[var(--ink)]'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="tabular-nums">
+              Headers ({activeProxyHeaderCount > 0 ? `${activeProxyHeaderCount}/` : ''}
+              {proxyHeaderRules.length})
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('interceptor')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[11px] font-mono uppercase whitespace-nowrap border-t-2 transition-colors ${
               subTab === 'interceptor'
@@ -368,6 +401,17 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             <span>{interceptorConfig.enabled ? 'Intercept: On' : 'Intercept: Off'}</span>
           </button>
 
+          {activeProxyHeaderCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setSubTab('headers')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-emerald-600/70 bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 font-mono text-[11px] uppercase font-bold whitespace-nowrap"
+            >
+              <SlidersHorizontal className="w-3 h-3" aria-hidden="true" />
+              <span className="tabular-nums">Headers: {activeProxyHeaderCount} On</span>
+            </button>
+          )}
+
           <span
             className="hidden 2xl:inline-flex font-mono text-[10px] text-[var(--ink-muted)] bg-[var(--surface-elevated)] px-2 py-1 border border-[var(--border)] tabular-nums"
             title={`Middleman 127.0.0.1:${proxyPort} · ${upstreamLabel}`}
@@ -375,7 +419,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             Middleman :{proxyPort} · {upstreamLabel}
           </span>
 
-          {subTab !== 'interceptor' && subTab !== 'graphql' && subTab !== 'websocket' && (
+          {subTab !== 'headers' && subTab !== 'interceptor' && subTab !== 'graphql' && subTab !== 'websocket' && (
             <div className="relative">
               <Search className="w-3 h-3 text-[var(--ink-faint)] absolute left-2 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <input
@@ -786,6 +830,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* SubTab 1b: Persistent Proxy Headers */}
+      {subTab === 'headers' && (
+        <ProxyHeadersPanel
+          rules={proxyHeaderRules}
+          proxyPort={proxyPort}
+          onSaveRule={onSaveProxyHeader}
+          onDeleteRule={onDeleteProxyHeader}
+          onBulkAction={onBulkProxyHeaders}
+          onVerifyInBrowser={onVerifyProxyHeaders}
+        />
       )}
 
       {/* SubTab 2: Live Request Interceptor */}

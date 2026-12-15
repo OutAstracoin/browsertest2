@@ -22,6 +22,7 @@ import {
   createDefaultInterceptorConfig,
   createDefaultMockRules,
   createDefaultOAuthTokens,
+  createDefaultProxyHeaderRules,
   createDefaultScrapeConfig,
   createDefaultScriptMonitorConfig,
   createInitialWorkspaceSnapshot,
@@ -41,6 +42,7 @@ import type {
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyHeaderRule,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScrapedNetworkRecord,
@@ -125,13 +127,21 @@ export async function startWorkbenchServer(
     getActiveSnapshot().oauthTokens || createDefaultOAuthTokens();
   const getMockRules = (): MockRule[] =>
     getActiveSnapshot().mockRules || createDefaultMockRules();
+  const getProxyHeaderRules = (): ProxyHeaderRule[] =>
+    getActiveSnapshot().proxyHeaderRules || createDefaultProxyHeaderRules();
   const getExtensions = (): ChromiumExtension[] => getActiveSnapshot().extensions || createDefaultExtensions();
 
   const scrapeLogger = new ScrapeLogger(path.join(dataDir, 'scrapes'));
   const extensionStore = new ExtensionStore(path.join(dataDir, 'extensions'));
   extensionStore.syncAll(getExtensions());
 
-  const proxyServer = new MiddlemanProxyServer(getActiveProfile, getPlugins, getOAuthTokens, getMockRules);
+  const proxyServer = new MiddlemanProxyServer(
+    getActiveProfile,
+    getPlugins,
+    getOAuthTokens,
+    getMockRules,
+    getProxyHeaderRules,
+  );
   const proxyPort = await proxyServer.start();
 
   const chromium = new ChromiumEngine({
@@ -145,6 +155,7 @@ export async function startWorkbenchServer(
     initialInterceptorConfig: getInterceptorConfig(),
     initialOAuthTokens: getOAuthTokens(),
     initialMockRules: getMockRules(),
+    initialProxyHeaderRules: getProxyHeaderRules(),
     initialExtensions: getExtensions(),
   });
 
@@ -448,6 +459,7 @@ export async function startWorkbenchServer(
     getInterceptorConfig,
     getOAuthTokens,
     getMockRules,
+    getProxyHeaderRules,
     getExtensions,
     getStatePayload,
     broadcastWs,
