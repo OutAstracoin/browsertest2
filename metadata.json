@@ -1,0 +1,6 @@
+{
+  "name": "PrismQA Chromium Workbench",
+  "description": "Chromium-based manual and automated end-to-end testing workbench with a real-time middleman proxy, session video recording, privacy spoofing, encrypted local vault, and AI test generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

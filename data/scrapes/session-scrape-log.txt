@@ -1,0 +1,489 @@
+[2026-12-12T11:08:21.187Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/shop] bytes=4854 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>QA Storefront</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .btn-secondar
+[2026-12-12T11:08:21.205Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:21.207Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (902B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:21.213Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-12T11:08:21.214Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-12T11:08:21.235Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:21.247Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:21.356Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-12T11:08:21.360Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:21.461Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-12T11:08:37.573Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-12T11:08:37.601Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:37.602Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (902B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:37.605Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-12T11:08:37.607Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-12T11:08:37.627Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:37.633Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:37.745Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:37.855Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-12T11:08:38.569Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/lab] bytes=8792 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>WS, Storage & Script Lab</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .b
+[2026-12-12T11:08:38.593Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:38.608Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (902B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:38.609Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (4356B) | Detail: Classic parsed at line 60
+[2026-12-12T11:08:38.613Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:38.615Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:38.691Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:41.123Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (255B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:41.124Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (17B) | Detail: Classic parsed at line 36
+[2026-12-12T11:08:41.125Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_token | Detail: new=tok_1797073721121
+[2026-12-12T11:08:41.125Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-12T11:08:41.132Z] [STORAGE:cacheStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=/api/sandbox/catalog?t=1797073721121 | Detail: Cache.put
+[2026-12-12T11:08:41.136Z] [STORAGE:indexedDB:set] [http://127.0.0.1:3000/sandbox/lab] key=prism_lab_db.runs | Detail: new={"id":"run-1797073721121","status":"ok"} IDB.put
+[2026-12-12T11:08:41.907Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (250B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:41.909Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (11B) | Detail: Classic parsed at line 44
+[2026-12-12T11:08:41.912Z] [MSG:websocket:sent] [ws://127.0.0.1:3000/ws-echo] opcode=1 | Detail: {"event":"qa-ws-ping","ts":1797073721910}
+[2026-12-12T11:08:41.913Z] [MSG:websocket:received] [ws://127.0.0.1:3000/ws-echo] opcode=1 | Detail: {"type":"welcome","service":"PrismQA Sandbox WS Echo","ts":"2026-12-12T11:08:41.909Z"}
+[2026-12-12T11:08:41.913Z] [MSG:websocket:received] [ws://127.0.0.1:3000/ws-echo] opcode=1 | Detail: {"echo":"{\"event\":\"qa-ws-ping\",\"ts\":1797073721910}","serverTs":"2026-12-12T11:08:41.911Z"}
+[2026-12-12T11:08:42.582Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (251B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:42.583Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 45
+[2026-12-12T11:08:42.583Z] [MSG:postMessage:sent] [http://127.0.0.1:3000/sandbox/lab] frame | Detail: {"source":"prism-lab","action":"token-refresh","ts":1797073722581}
+[2026-12-12T11:08:42.584Z] [MSG:broadcastChannel:sent] [http://127.0.0.1:3000/sandbox/lab] frame | Detail: [prism_qa_bus] {"channelEvent":"sync-complete","ts":1797073722582}
+[2026-12-12T11:08:42.585Z] [MSG:postMessage:received] [http://127.0.0.1:3000/sandbox/lab] frame | Detail: {"source":"prism-lab","action":"token-refresh","ts":1797073722581}
+[2026-12-12T11:08:42.891Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (252B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:42.891Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (20B) | Detail: Classic parsed at line 52
+[2026-12-12T11:08:42.892Z] [SCRIPT:eval:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (6B) | Detail: 21 * 2
+[2026-12-12T11:08:42.892Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (6B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:42.892Z] [SCRIPT:new-function:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (15B) | Detail: a, return a + 8
+[2026-12-12T11:08:42.893Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (41B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:43.223Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (254B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:43.223Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (24B) | Detail: Classic parsed at line 53
+[2026-12-12T11:08:43.224Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (38B) | Detail: window.__LAB_INLINE_EXECUTED__ = true;
+[2026-12-12T11:08:43.225Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (38B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:43.225Z] [SCRIPT:worker-blob:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (63B) | Detail: blob:http://127.0.0.1:3000/609542d6-5cf5-4674-bdf6-408f9706c751
+[2026-12-12T11:08:43.551Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (252B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:43.552Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (20B) | Detail: Classic parsed at line 54
+[2026-12-12T11:08:43.553Z] [SCRIPT:wasm:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] WebAssembly (8B) | Detail: WebAssembly.compile
+[2026-12-12T11:08:43.554Z] [SCRIPT:wasm:OBSERVED] [wasm://wasm/e50e5ec2] WebAssembly (8B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:45.372Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (1503B) | Detail: Classic parsed at line 0
+[2026-12-12T11:08:45.374Z] [STORAGE:localStorage:snapshot] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_token | Detail: new=tok_1797073721121
+[2026-12-12T11:08:45.374Z] [STORAGE:sessionStorage:snapshot] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-12T11:08:45.374Z] [STORAGE:cookie:snapshot] [http://127.0.0.1:3000/sandbox/lab] key=qa_consent | Detail: new=accepted (127.0.0.1/)
+[2026-12-12T11:08:45.374Z] [STORAGE:cookie:snapshot] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_cookie | Detail: new=1797073721121 (127.0.0.1/)
+[2026-12-12T11:08:45.374Z] [STORAGE:indexedDB:snapshot] [http://127.0.0.1:3000/sandbox/lab] key=prism_lab_db (v1) | Detail: new=IndexedDB active
+[2026-12-12T11:08:45.374Z] [STORAGE:cacheStorage:snapshot] [http://127.0.0.1:3000/sandbox/lab] key=prism-lab-cache-v1 | Detail: new=CacheStorage active
+[2026-12-12T11:09:01.974Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/lab] bytes=8792 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>WS, Storage & Script Lab</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .b
+[2026-12-12T11:09:01.989Z] [HTTP:CONNECT:200] [https://127.0.0.1:3000] bytes=319
+[2026-12-12T11:09:01.996Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:01.998Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (902B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:01.998Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (4356B) | Detail: Classic parsed at line 60
+[2026-12-12T11:09:02.005Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:02.007Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:02.143Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-12T11:09:02.147Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:03.207Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (252B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:03.207Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (20B) | Detail: Classic parsed at line 52
+[2026-12-12T11:09:03.208Z] [SCRIPT:eval:BLOCKED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (6B) | Detail: 21 * 2
+[2026-12-12T11:09:03.519Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (252B) | Detail: Classic parsed at line 0
+[2026-12-12T11:09:03.520Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (20B) | Detail: Classic parsed at line 54
+[2026-12-12T11:09:03.520Z] [SCRIPT:wasm:BLOCKED] [http://127.0.0.1:3000/sandbox/lab] WebAssembly (8B) | Detail: WebAssembly.compile
+[2026-12-13T00:25:03.739Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-13T00:25:03.764Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T00:25:03.766Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T00:25:03.767Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T00:25:03.772Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-13T00:25:03.774Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-13T00:25:03.774Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-13T00:25:03.778Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-13T00:25:03.793Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T00:25:03.805Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T00:25:03.920Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-13T00:25:03.920Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-13T00:25:03.934Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T00:25:04.020Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-13T00:28:03.137Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-13T00:28:03.153Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:03.155Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:03.155Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:03.156Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-13T00:28:03.160Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-13T00:28:03.162Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-13T00:28:03.162Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-13T00:28:03.173Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:03.184Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:03.278Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-13T00:28:03.278Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-13T00:28:03.281Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:03.408Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-13T00:28:49.520Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/shop] bytes=4854 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>QA Storefront</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .btn-secondar
+[2026-12-13T00:28:49.540Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:49.542Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:49.543Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:49.544Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-13T00:28:49.547Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:49.551Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:49.658Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T00:28:49.807Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-13T00:28:52.538Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-13T01:52:42.019Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-13T01:52:42.041Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T01:52:42.043Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T01:52:42.047Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T01:52:42.049Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-13T01:52:42.050Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-13T01:52:42.051Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-13T01:52:42.053Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-13T01:52:42.066Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T01:52:42.076Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T01:52:42.177Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-13T01:52:42.178Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-13T01:52:42.181Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T01:52:42.299Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-13T01:56:03.935Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-13T01:56:03.957Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:03.958Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:03.959Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:03.963Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-13T01:56:03.964Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-13T01:56:03.965Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-13T01:56:03.967Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-13T01:56:03.981Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:03.992Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:04.096Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-13T01:56:04.096Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-13T01:56:04.099Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:04.212Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-13T01:56:09.344Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/lab] bytes=10681 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>WS, Storage & Script Lab</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .b
+[2026-12-13T01:56:09.362Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:09.363Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:09.364Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:09.365Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-13T01:56:09.365Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-13T01:56:09.366Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (5743B) | Detail: Classic parsed at line 68
+[2026-12-13T01:56:09.376Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:09.379Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:09.455Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:30.432Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/lab] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-13T01:56:30.448Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:30.449Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:30.450Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:30.451Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-13T01:56:30.452Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-13T01:56:30.452Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (5743B) | Detail: Classic parsed at line 68
+[2026-12-13T01:56:30.455Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:30.457Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:30.534Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:31.465Z] [HTTP:POST:200] [http://127.0.0.1:3000/api/sandbox/graphql] bytes=349 | Detail: REQ: {"operationName":"InspectCatalog","query":"query InspectCatalog($category: String) { catalog(category: $category) { id name sku price inStock } ping { ok timestamp } }","variables":{"category":"Hardware"}} RES: {"data":{"ping":{"ok":true,"service":"PrismQA Sandbox GraphQL","timestamp":"2026-12-13T01:56:31.463Z"},"catalog":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware","inStock":true}],"recentOrders":[{"id":"ord-100","sku":"PRB-01","qty":1,"note":"Initial baseline","createdAt":"2026-12-13T01:56:02.682Z"}]}}
+[2026-12-13T01:56:31.465Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (257B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:31.466Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (17B) | Detail: Classic parsed at line 61
+[2026-12-13T01:56:32.240Z] [HTTP:POST:200] [http://127.0.0.1:3000/api/sandbox/graphql] bytes=143 | Detail: REQ: {"operationName":"CreateQAOrder","query":"mutation CreateQAOrder($sku: String!, $qty: Int, $note: String) { createOrder(sku: $sku, qty: $qty, note: $note) { id sku qty note createdAt } }","variables":{"sku":"PRX-04","qty":2,"note":"PrismQA GraphQL Inspector test"}} RES: {"data":{"createOrder":{"id":"ord-101","sku":"PRX-04","qty":2,"note":"PrismQA GraphQL Inspector test","createdAt":"2026-12-13T01:56:32.238Z"}}}
+[2026-12-13T01:56:32.241Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (260B) | Detail: Classic parsed at line 0
+[2026-12-13T01:56:32.241Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (20B) | Detail: Classic parsed at line 62
+[2026-12-14T19:47:47.485Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T19:47:47.507Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T19:47:47.508Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T19:47:47.509Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T19:47:47.510Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: new=tok_1797073721121
+[2026-12-14T19:47:47.510Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T19:47:47.515Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T19:47:47.517Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T19:47:47.530Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T19:47:47.540Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T19:47:47.639Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T19:47:47.640Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T19:47:47.642Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T19:47:47.763Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T19:54:34.069Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T19:54:34.095Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T19:54:34.096Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T19:54:34.097Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T19:54:34.098Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T19:54:34.103Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T19:54:34.104Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T19:54:34.107Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T19:54:34.126Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T19:54:34.143Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T19:54:34.271Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T19:54:34.272Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T19:54:34.276Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T19:54:34.354Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T19:55:37.935Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T19:55:37.961Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:37.962Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:37.963Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:37.963Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T19:55:37.964Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T19:55:37.968Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T19:55:37.973Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T19:55:37.984Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:38.005Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:38.115Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T19:55:38.115Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T19:55:38.119Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:38.229Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T19:55:53.669Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/lab] bytes=11982 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>WS, Storage & Script Lab</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .b
+[2026-12-14T19:55:53.685Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:53.686Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:53.687Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:53.688Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (6790B) | Detail: Classic parsed at line 70
+[2026-12-14T19:55:53.692Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:53.693Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:53.853Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:54.482Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (250B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:54.484Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (11B) | Detail: Classic parsed at line 44
+[2026-12-14T19:55:54.489Z] [MSG:websocket:sent] [ws://127.0.0.1:3000/ws-echo] opcode=1 | Detail: {"event":"qa-ws-ping","ts":1797278154487}
+[2026-12-14T19:55:54.490Z] [MSG:websocket:received] [ws://127.0.0.1:3000/ws-echo] opcode=1 | Detail: {"type":"welcome","service":"PrismQA Sandbox WS Echo","ts":"2026-12-14T19:55:54.486Z"}
+[2026-12-14T19:55:54.491Z] [MSG:websocket:received] [ws://127.0.0.1:3000/ws-echo] opcode=1 | Detail: {"echo":"{\"event\":\"qa-ws-ping\",\"ts\":1797278154487}","serverTs":"2026-12-14T19:55:54.487Z"}
+[2026-12-14T19:55:55.215Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (257B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:55.216Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (13B) | Detail: Classic parsed at line 45
+[2026-12-14T19:55:55.216Z] [MSG:websocket:sent] [ws://127.0.0.1:3000/ws-echo] opcode=binary(2) | Detail: [Binary 28 bytes] base64:UFJJU00tQklOAQIDdHM9MTc5NzI3ODE1NTIxNA==
+[2026-12-14T19:55:55.218Z] [MSG:websocket:received] [ws://127.0.0.1:3000/ws-echo] opcode=binary(2) | Detail: [Binary 28 bytes] base64:UFJJU00tQklOAQIDdHM9MTc5NzI3ODE1NTIxNA==
+[2026-12-14T19:55:55.947Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (253B) | Detail: Classic parsed at line 0
+[2026-12-14T19:55:55.948Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (16B) | Detail: Classic parsed at line 64
+[2026-12-14T19:55:55.954Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/oauth-whoami] bytes=274 | Detail: {"authenticated":true,"scheme":"Bearer","tokenPreview":"***ture","isJwt":true,"claims":{"sub":"qa-automation-runner","iss":"prismqa-local-vault","scope":"sandbox:read sandbox:write","iat":1797278153,"exp":1797281753},"isExpired":false,"timestamp":"2026-12-14T19:55:55.952Z"}
+[2026-12-14T20:03:07.215Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:03:07.235Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:03:07.236Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:03:07.238Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:03:07.238Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:03:07.240Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:03:07.245Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:03:07.246Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:03:07.265Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:03:07.273Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:03:07.380Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:03:07.380Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:03:07.383Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:03:07.493Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:08:07.388Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:08:07.413Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:07.415Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:07.416Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:07.416Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:08:07.417Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:08:07.423Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:08:07.424Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:08:07.441Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:07.453Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:07.581Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:08:07.582Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:08:07.586Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:07.670Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:08:38.047Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:08:38.066Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:38.067Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:38.068Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:38.070Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:08:38.074Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:38.076Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:38.168Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:08:38.221Z] [HTTP:GET:503] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=100 | Detail: {   "error": "Service Unavailable (Mocked by PrismQA)",   "maintenanceWindow": true,   "items": [] }
+[2026-12-14T20:08:38.317Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:18:33.781Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:18:33.800Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:18:33.802Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:18:33.803Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:18:33.803Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:18:33.808Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:18:33.810Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:18:33.811Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:18:33.823Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:18:33.836Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:18:33.938Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:18:33.938Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:18:33.941Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:18:34.056Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:22:46.610Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:22:46.652Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:46.659Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:22:46.662Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:46.664Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:46.667Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:22:46.668Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:22:46.670Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:22:46.677Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:46.692Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:46.872Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:22:46.873Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:22:46.876Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:46.929Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:22:57.354Z] [HTTP:GET:200] [http://127.0.0.1:3000/sandbox/privacy-probe] bytes=6379 | Detail: <!doctype html> <html><head><meta charset="utf-8"><title>Privacy & WebRTC Probe</title><style>   * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }   body { margin: 0; background: #0f172a; color: #f8fafc; line-height: 1.5; }   .shell { max-width: 960px; margin: 0 auto; padding: 28px 24px; }   header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 18px; border-bottom: 1px solid #1e293b; margin-bottom: 24px; }   nav { display: flex; gap: 16px; font-size: 14px; }   nav a { color: #94a3b8; text-decoration: none; font-weight: 500; }   nav a:hover, nav a.active { color: #60a5fa; }   h1 { font-size: 24px; margin: 0 0 8px; }   p.sub { color: #94a3b8; margin: 0 0 20px; font-size: 14px; }   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }   .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 18px; }   .btn { background: #2563eb; color: #fff; border: 0; padding: 9px 14px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px; }   .btn:hover { background: #1d4ed8; }   .btn-secondary { background: #334155; color: #e2e8f0; }   .btn
+[2026-12-14T20:22:57.377Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:57.379Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:57.380Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:57.381Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:22:57.381Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:22:57.479Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/echo-headers] bytes=721 | Detail: {"method":"GET","ip":"127.0.0.1","headers":{"host":"127.0.0.1:3000","x-qa-challenge-bypass":"staging-qa-verified-2026","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36","accept-language":"en-US,en;q=0.9","x-qa-suite":"prism-e2e","accept":"*/*","sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty","referer":"http://127.0.0.1:3000/sandbox/privacy-probe","accept-encoding":"gzip, deflate, br, zstd","cookie":"qa_consent=accepted; qa_lab_cookie=1797073721121","x-prism-inspected":"true","connection":"keep-alive"},"cookies":"qa_consent=accepted; qa_lab_cookie=1797073721121","timestamp":"2026-12-14T20:22:57.478Z"}
+[2026-12-14T20:22:57.480Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2760B) | Detail: Classic parsed at line 50
+[2026-12-14T20:22:57.496Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:57.505Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:22:57.642Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:04.602Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/privacy-probe] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:23:04.622Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:04.623Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:04.625Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:04.626Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:23:04.626Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:23:04.640Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/echo-headers] bytes=721 | Detail: {"method":"GET","ip":"127.0.0.1","headers":{"host":"127.0.0.1:3000","x-qa-challenge-bypass":"staging-qa-verified-2026","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36","accept-language":"en-US,en;q=0.9","x-qa-suite":"prism-e2e","accept":"*/*","sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty","referer":"http://127.0.0.1:3000/sandbox/privacy-probe","accept-encoding":"gzip, deflate, br, zstd","cookie":"qa_consent=accepted; qa_lab_cookie=1797073721121","x-prism-inspected":"true","connection":"keep-alive"},"cookies":"qa_consent=accepted; qa_lab_cookie=1797073721121","timestamp":"2026-12-14T20:23:04.638Z"}
+[2026-12-14T20:23:04.641Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2760B) | Detail: Classic parsed at line 50
+[2026-12-14T20:23:04.645Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:04.648Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:04.743Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.049Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:23:05.065Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.066Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.067Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.070Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:23:05.071Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:23:05.074Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:23:05.075Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:23:05.079Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.081Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.207Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:05.319Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:23:44.476Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:23:44.498Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:44.499Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:44.500Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:44.501Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:23:44.506Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:23:44.507Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:23:44.508Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:23:44.525Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:44.534Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:44.642Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:23:44.642Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:23:44.646Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:44.753Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:23:52.621Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/privacy-probe] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:23:52.658Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:52.659Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:52.661Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:52.661Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:23:52.661Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:23:52.745Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/echo-headers] bytes=721 | Detail: {"method":"GET","ip":"127.0.0.1","headers":{"host":"127.0.0.1:3000","x-qa-challenge-bypass":"staging-qa-verified-2026","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36","accept-language":"en-US,en;q=0.9","x-qa-suite":"prism-e2e","accept":"*/*","sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty","referer":"http://127.0.0.1:3000/sandbox/privacy-probe","accept-encoding":"gzip, deflate, br, zstd","cookie":"qa_consent=accepted; qa_lab_cookie=1797073721121","x-prism-inspected":"true","connection":"keep-alive"},"cookies":"qa_consent=accepted; qa_lab_cookie=1797073721121","timestamp":"2026-12-14T20:23:52.743Z"}
+[2026-12-14T20:23:52.746Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2760B) | Detail: Classic parsed at line 50
+[2026-12-14T20:23:52.760Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:52.763Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:52.966Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.016Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/privacy-probe] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:23:59.035Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.036Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.038Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.038Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:23:59.039Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:23:59.053Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2760B) | Detail: Classic parsed at line 50
+[2026-12-14T20:23:59.054Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/echo-headers] bytes=721 | Detail: {"method":"GET","ip":"127.0.0.1","headers":{"host":"127.0.0.1:3000","x-qa-challenge-bypass":"staging-qa-verified-2026","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36","accept-language":"en-US,en;q=0.9","x-qa-suite":"prism-e2e","accept":"*/*","sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty","referer":"http://127.0.0.1:3000/sandbox/privacy-probe","accept-encoding":"gzip, deflate, br, zstd","cookie":"qa_consent=accepted; qa_lab_cookie=1797073721121","x-prism-inspected":"true","connection":"keep-alive"},"cookies":"qa_consent=accepted; qa_lab_cookie=1797073721121","timestamp":"2026-12-14T20:23:59.052Z"}
+[2026-12-14T20:23:59.058Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.062Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.169Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.443Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:23:59.463Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.464Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.468Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:23:59.469Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.470Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:23:59.472Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:23:59.473Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:23:59.476Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.481Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.590Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:23:59.716Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:25:14.780Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:25:14.805Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:25:14.807Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:25:14.808Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:25:14.814Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:25:14.816Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:25:14.816Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:25:14.817Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:25:14.831Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:25:14.843Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:25:14.963Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:25:14.964Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:25:14.968Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:25:15.062Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:30:38.562Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:30:38.582Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:38.585Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:38.591Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T20:30:38.592Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:38.593Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:30:38.594Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T20:30:38.595Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T20:30:38.612Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:38.623Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:38.723Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T20:30:38.723Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T20:30:38.726Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:38.840Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T20:30:57.689Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/privacy-probe] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T20:30:57.728Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:57.730Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:57.731Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:57.731Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T20:30:57.732Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/privacy-probe] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-14T20:30:57.767Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/echo-headers] bytes=721 | Detail: {"method":"GET","ip":"127.0.0.1","headers":{"host":"127.0.0.1:3000","x-qa-challenge-bypass":"staging-qa-verified-2026","user-agent":"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36","accept-language":"en-US,en;q=0.9","x-qa-suite":"prism-e2e","accept":"*/*","sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty","referer":"http://127.0.0.1:3000/sandbox/privacy-probe","accept-encoding":"gzip, deflate, br, zstd","cookie":"qa_consent=accepted; qa_lab_cookie=1797073721121","x-prism-inspected":"true","connection":"keep-alive"},"cookies":"qa_consent=accepted; qa_lab_cookie=1797073721121","timestamp":"2026-12-14T20:30:57.766Z"}
+[2026-12-14T20:30:57.770Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (2760B) | Detail: Classic parsed at line 50
+[2026-12-14T20:30:57.795Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:57.801Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T20:30:57.989Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/privacy-probe] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.540Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T22:33:53.561Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.563Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.564Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.569Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T22:33:53.570Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T22:33:53.571Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T22:33:53.573Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T22:33:53.586Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.599Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.701Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T22:33:53.701Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T22:33:53.705Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-14T22:33:53.816Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T22:38:24.511Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-14T22:38:24.555Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-14T22:38:24.557Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-14T22:38:24.561Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-14T22:38:24.562Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-14T22:38:24.563Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-14T22:38:24.564Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-14T22:38:24.565Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-14T22:38:24.582Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-14T22:38:24.640Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-14T22:38:24.852Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-14T22:38:24.852Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-14T22:38:24.852Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-14T22:38:24.857Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:12.881Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-15T00:09:12.901Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:12.902Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:12.903Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:12.903Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-15T00:09:12.904Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-15T00:09:12.908Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-15T00:09:12.909Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-15T00:09:12.927Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:12.937Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:13.036Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-15T00:09:13.036Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-15T00:09:13.041Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-15T00:09:13.157Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-15T00:09:14.478Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/sw.js] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-15T00:18:54.256Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/shop] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-15T00:18:54.275Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-15T00:18:54.276Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-15T00:18:54.277Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-15T00:18:54.277Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-15T00:18:54.278Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_step | Detail: new=step_1797073721121
+[2026-12-15T00:18:54.281Z] [HTTP:GET:200] [http://127.0.0.1:3000/api/sandbox/catalog] bytes=331 | Detail: {"items":[{"id":"pro-probe","name":"Hardware Probe Kit","price":149,"sku":"PRB-01","category":"Hardware"},{"id":"proxy-node","name":"Middleman Edge Relay","price":89,"sku":"PRX-04","category":"Network"},{"id":"vault-key","name":"AES-256 Vault Module","price":59,"sku":"VLT-09","category":"Security"}],"inspectedHeader":"prism-e2e"}
+[2026-12-15T00:18:54.282Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (1048B) | Detail: Classic parsed at line 50
+[2026-12-15T00:18:54.295Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-15T00:18:54.297Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-15T00:18:54.392Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_consent | Detail: new=accepted domain=127.0.0.1 path=/
+[2026-12-15T00:18:54.393Z] [STORAGE:cookie:set] [http://127.0.0.1:3000/sandbox/shop] key=qa_lab_cookie | Detail: new=1797073721121 domain=127.0.0.1 path=/
+[2026-12-15T00:18:54.396Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-15T00:18:54.530Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
+[2026-12-15T00:18:55.846Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/sw.js] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-15T00:19:15.357Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/lab] bytes=0 | Detail: [Binary 0 bytes]
+[2026-12-15T00:19:15.377Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (2444B) | Detail: Classic parsed at line 0
+[2026-12-15T00:19:15.379Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (1292B) | Detail: Classic parsed at line 0
+[2026-12-15T00:19:15.380Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (381B) | Detail: Classic parsed at line 0
+[2026-12-15T00:19:15.381Z] [STORAGE:localStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_token | Detail: old=tok_1797073721121 new=tok_1797073721121
+[2026-12-15T00:19:15.382Z] [STORAGE:sessionStorage:set] [http://127.0.0.1:3000/sandbox/lab] key=qa_lab_step | Detail: old=step_1797073721121 new=step_1797073721121
+[2026-12-15T00:19:15.383Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (6790B) | Detail: Classic parsed at line 70
+[2026-12-15T00:19:15.385Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (35B) | Detail: Classic parsed at line 0
+[2026-12-15T00:19:15.387Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (14B) | Detail: Classic parsed at line 0
+[2026-12-15T00:19:15.522Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/lab] JavaScript (454B) | Detail: Classic parsed at line 0
+[2026-12-15T00:19:17.376Z] [HTTP:GET:304] [http://127.0.0.1:3000/sandbox/sw.js] bytes=0 | Detail: [Binary 0 bytes]

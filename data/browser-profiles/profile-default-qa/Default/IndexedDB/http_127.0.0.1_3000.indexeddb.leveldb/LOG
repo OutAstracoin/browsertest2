@@ -1,0 +1,2 @@
+2026/12/12-11:08:41.129 b3d Creating DB /app/applet/data/browser-profiles/profile-default-qa/Default/IndexedDB/http_127.0.0.1_3000.indexeddb.leveldb since it was missing.
+2026/12/12-11:08:41.130 b3d Reusing MANIFEST /app/applet/data/browser-profiles/profile-default-qa/Default/IndexedDB/http_127.0.0.1_3000.indexeddb.leveldb/MANIFEST-000001

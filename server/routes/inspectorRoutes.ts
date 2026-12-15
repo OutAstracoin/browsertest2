@@ -1,0 +1,483 @@
+import type { Express } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createDefaultTlsFingerprint, normalizeWorkspaceSnapshot } from '../../src/shared/defaults';
+import { clampMockDelayMs, clampMockStatusCode, validateMockRulePattern } from '../../src/shared/mockRules';
+import { shouldScrapeUrl } from '../../src/shared/rules';
+import type {
+  ChromiumExtension,
+  InterceptorResolution,
+  MockRule,
+  OAuthTokenEntry,
+  RequestInterceptorConfig,
+  ScrapeConfig,
+  ScriptMonitorConfig,
+  StorageChangeRecord,
+  TlsFingerprintConfig,
+} from '../../src/shared/types';
+import { asyncRoute, type WorkbenchContext } from '../context';
+import { testUpstreamProxyConnectivity } from '../proxy';
+import { runLiveTlsFingerprintProbe } from '../tlsProbe';
+
+export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): void {
+  const {
+    vault,
+    chromium,
+    scrapeLogger,
+    extensionStore,
+    networkBuffer,
+    consoleBuffer,
+    wsFramesBuffer,
+    wsConnectionsMap,
+    getActiveProfile,
+    getScrapeConfig,
+    getExtensions,
+    getStatePayload,
+    broadcastWs,
+  } = ctx;
+
+  // Scraping, Storage & External Text File Log Routes
+  app.get('/api/scrape/state', (_req, res) => {
+    const cfg = getScrapeConfig();
+    const logFile = scrapeLogger.readExternalLogTail(cfg.logFileName);
+    res.json({
+      scrapeConfig: cfg,
+      scrapedNetwork: scrapeLogger.scrapedNetwork.slice(0, 150),
+      storageChanges: scrapeLogger.storageChanges.slice(0, 150),
+      messagingRecords: scrapeLogger.messagingRecords.slice(0, 150),
+      logFile,
+    });
+  });
+
+  app.post(
+    '/api/scrape/config',
+    asyncRoute(async (req, res) => {
+      try {
+        const cfg = req.body as ScrapeConfig;
+        const nextWorkspace = vault.updateSnapshot((ws) => ({
+          ...normalizeWorkspaceSnapshot(ws),
+          scrapeConfig: cfg,
+        }));
+        await chromium.updateRuntimePolicies({ scrapeConfig: cfg });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update scrape configuration' });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/scrape/snapshot',
+    asyncRoute(async (_req, res) => {
+      try {
+        const cfg = getScrapeConfig();
+        const snapshot = await chromium.collectStorageSnapshot();
+        const ts = new Date().toISOString();
+
+        if (cfg.enabled && shouldScrapeUrl(snapshot.url, cfg)) {
+          const pushSnap = (
+            storageType: StorageChangeRecord['storageType'],
+            key: string,
+            val: string,
+          ) => {
+            const rec: StorageChangeRecord = {
+              id: `snap-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+              timestamp: ts,
+              storageType,
+              operation: 'snapshot',
+              url: snapshot.url,
+              key,
+              newValue: val,
+            };
+            scrapeLogger.recordStorageChange(rec, cfg.writeExternalFile, cfg.logFileName);
+            broadcastWs({ type: 'scrape-storage', payload: rec });
+          };
+
+          for (const [k, v] of Object.entries(snapshot.localStorage)) {
+            pushSnap('localStorage', k, v);
+          }
+          for (const [k, v] of Object.entries(snapshot.sessionStorage)) {
+            pushSnap('sessionStorage', k, v);
+          }
+          for (const c of snapshot.cookies) {
+            pushSnap('cookie', c.name, `${c.value} (${c.domain}${c.path})`);
+          }
+          for (const db of snapshot.indexedDB) {
+            pushSnap('indexedDB', db, 'IndexedDB active');
+          }
+          for (const cacheName of snapshot.cacheStorage) {
+            pushSnap('cacheStorage', cacheName, 'CacheStorage active');
+          }
+          for (const sw of snapshot.serviceWorkers) {
+            pushSnap('serviceWorker', sw, 'ServiceWorker registered');
+          }
+        }
+
+        res.json({
+          snapshot,
+          logFile: scrapeLogger.readExternalLogTail(cfg.logFileName),
+        });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to collect storage snapshot' });
+      }
+    }),
+  );
+
+  app.get('/api/scrape/log-file', (_req, res) => {
+    try {
+      const cfg = getScrapeConfig();
+      res.json(scrapeLogger.readExternalLogTail(cfg.logFileName));
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to read scrape log file' });
+    }
+  });
+
+  app.get('/api/scrape/log-file/download', (_req, res) => {
+    try {
+      const cfg = getScrapeConfig();
+      const targetPath = scrapeLogger.getSafeLogPath(cfg.logFileName);
+      const safeName = path.basename(targetPath);
+      if (!fs.existsSync(targetPath)) {
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        res.type('text/plain').send('');
+        return;
+      }
+      res.download(targetPath, safeName);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Download failed' });
+    }
+  });
+
+  app.post('/api/scrape/clear', (req, res) => {
+    const target = String(req.body?.target || 'all') as 'network' | 'storage' | 'messaging' | 'scripts' | 'all';
+    const clearFile = Boolean(req.body?.clearFile);
+    scrapeLogger.clearMemory(target);
+    if (clearFile) {
+      scrapeLogger.clearExternalFile(getScrapeConfig().logFileName);
+    }
+    res.json({ ok: true, logFile: scrapeLogger.readExternalLogTail(getScrapeConfig().logFileName) });
+  });
+
+  // Script Generation / Compilation / Build Guard Routes
+  app.post(
+    '/api/scripts/config',
+    asyncRoute(async (req, res) => {
+      try {
+        const cfg = req.body as ScriptMonitorConfig;
+        const nextWorkspace = vault.updateSnapshot((ws) => ({
+          ...normalizeWorkspaceSnapshot(ws),
+          scriptMonitorConfig: cfg,
+        }));
+        await chromium.updateRuntimePolicies({ scriptMonitorConfig: cfg });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save script guard config' });
+      }
+    }),
+  );
+
+  // Request Interceptor Routes (default disabled)
+  app.post(
+    '/api/interceptor/config',
+    asyncRoute(async (req, res) => {
+      try {
+        const body = (req.body || {}) as Partial<RequestInterceptorConfig>;
+        const cfg: RequestInterceptorConfig = {
+          enabled: Boolean(body.enabled),
+          urlPattern: typeof body.urlPattern === 'string' ? body.urlPattern : '',
+          methods: Array.isArray(body.methods)
+            ? body.methods.map((m) => String(m).toUpperCase()).filter(Boolean)
+            : ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+        };
+        const nextWorkspace = vault.updateSnapshot((ws) => ({
+          ...normalizeWorkspaceSnapshot(ws),
+          interceptorConfig: cfg,
+        }));
+        await chromium.updateRuntimePolicies({ interceptorConfig: cfg });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace, pendingIntercepts: chromium.getPendingIntercepts() });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to update interceptor config' });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/interceptor/resolve/:requestId',
+    asyncRoute(async (req, res) => {
+      try {
+        const body = (req.body || {}) as InterceptorResolution;
+        if (!body.action || !['forward', 'drop', 'mock'].includes(body.action)) {
+          res.status(400).json({ error: 'Invalid interceptor resolution action' });
+          return;
+        }
+        const ok = await chromium.resolveIntercept(req.params.requestId, body);
+        if (!ok) {
+          res.status(404).json({ error: 'Paused request no longer exists or already resolved' });
+          return;
+        }
+        res.json({ ok: true, pendingIntercepts: chromium.getPendingIntercepts() });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to resolve intercepted request' });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/interceptor/forward-all',
+    asyncRoute(async (_req, res) => {
+      try {
+        const forwarded = await chromium.forwardAllIntercepts();
+        res.json({ ok: true, forwarded, pendingIntercepts: chromium.getPendingIntercepts() });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to forward queued requests' });
+      }
+    }),
+  );
+
+  // OAuth Token Vault Routes (Encrypted inside VaultSnapshot)
+  app.post(
+    '/api/oauth-tokens',
+    asyncRoute(async (req, res) => {
+      try {
+        const body = (req.body || {}) as Partial<OAuthTokenEntry>;
+        if (!body.name?.trim() || !body.accessToken?.trim()) {
+          res.status(400).json({ error: 'Token name and access token value are required' });
+          return;
+        }
+        const now = new Date().toISOString();
+        const entry: OAuthTokenEntry = {
+          id: body.id && body.id.trim() ? body.id.trim() : `oauth-${Date.now()}`,
+          name: body.name.trim(),
+          accessToken: body.accessToken.trim(),
+          tokenType: (body.tokenType || 'Bearer').trim() || 'Bearer',
+          headerName: (body.headerName || 'Authorization').trim() || 'Authorization',
+          urlPattern: (body.urlPattern || '*').trim() || '*',
+          scope: body.scope?.trim() || undefined,
+          expiresAt: body.expiresAt?.trim() || undefined,
+          enabled: body.enabled !== false,
+          createdAt: body.createdAt || now,
+          updatedAt: now,
+        };
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          const list = base.oauthTokens || [];
+          const exists = list.some((t) => t.id === entry.id);
+          return {
+            ...base,
+            oauthTokens: exists ? list.map((t) => (t.id === entry.id ? entry : t)) : [entry, ...list],
+          };
+        });
+        await chromium.updateRuntimePolicies({ oauthTokens: nextWorkspace.oauthTokens });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace, token: entry });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save OAuth token' });
+      }
+    }),
+  );
+
+  app.delete(
+    '/api/oauth-tokens/:id',
+    asyncRoute(async (req, res) => {
+      try {
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          return {
+            ...base,
+            oauthTokens: (base.oauthTokens || []).filter((t) => t.id !== req.params.id),
+          };
+        });
+        await chromium.updateRuntimePolicies({ oauthTokens: nextWorkspace.oauthTokens });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete OAuth token' });
+      }
+    }),
+  );
+
+  // Mock Rules Editor Routes (Proxy + CDP Response Overrides)
+  app.post(
+    '/api/mock-rules',
+    asyncRoute(async (req, res) => {
+      try {
+        const body = (req.body || {}) as Partial<MockRule>;
+        if (!body.name?.trim()) {
+          res.status(400).json({ error: 'Mock rule name is required' });
+          return;
+        }
+        const matchType = body.matchType === 'wildcard' || body.matchType === 'regex' ? body.matchType : 'contains';
+        const patternCheck = validateMockRulePattern(matchType, body.urlPattern || '');
+        if (!patternCheck.valid) {
+          res.status(400).json({ error: patternCheck.error || 'Invalid URL pattern' });
+          return;
+        }
+
+        const rawMethod = String(body.method || 'ALL').toUpperCase();
+        const validMethods = new Set(['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+        const method = (validMethods.has(rawMethod) ? rawMethod : 'ALL') as MockRule['method'];
+
+        const sanitizedHeaders: Record<string, string> = {};
+        if (body.responseHeaders && typeof body.responseHeaders === 'object') {
+          for (const [k, v] of Object.entries(body.responseHeaders)) {
+            if (k.trim()) sanitizedHeaders[k.trim()] = String(v ?? '');
+          }
+        }
+
+        const rule: MockRule = {
+          id: body.id && body.id.trim() ? body.id.trim() : `mock-${Date.now()}`,
+          name: body.name.trim(),
+          enabled: body.enabled !== false,
+          method,
+          matchType,
+          urlPattern: (body.urlPattern || '').trim(),
+          statusCode: clampMockStatusCode(body.statusCode),
+          responseHeaders: sanitizedHeaders,
+          responseBody: typeof body.responseBody === 'string' ? body.responseBody : '',
+          delayMs: clampMockDelayMs(body.delayMs),
+          updatedAt: new Date().toISOString(),
+        };
+
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          const list = base.mockRules || [];
+          const exists = list.some((r) => r.id === rule.id);
+          return {
+            ...base,
+            mockRules: exists ? list.map((r) => (r.id === rule.id ? rule : r)) : [rule, ...list],
+          };
+        });
+        await chromium.updateRuntimePolicies({ mockRules: nextWorkspace.mockRules });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace, rule });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save mock rule' });
+      }
+    }),
+  );
+
+  app.delete(
+    '/api/mock-rules/:id',
+    asyncRoute(async (req, res) => {
+      try {
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          return {
+            ...base,
+            mockRules: (base.mockRules || []).filter((r) => r.id !== req.params.id),
+          };
+        });
+        await chromium.updateRuntimePolicies({ mockRules: nextWorkspace.mockRules });
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete mock rule' });
+      }
+    }),
+  );
+
+  // WebSocket Frame Inspector Routes
+  app.post('/api/ws-frames/clear', (_req, res) => {
+    wsFramesBuffer.length = 0;
+    for (const [id, conn] of wsConnectionsMap.entries()) {
+      if (conn.status === 'closed') wsConnectionsMap.delete(id);
+      else wsConnectionsMap.set(id, { ...conn, frameCount: 0 });
+    }
+    res.json({ ok: true, wsConnections: Array.from(wsConnectionsMap.values()) });
+  });
+
+  // Live TLS ClientHello / Cipher Probe
+  app.post(
+    '/api/privacy/tls-probe',
+    asyncRoute(async (req, res) => {
+      try {
+        const incoming = req.body as Partial<TlsFingerprintConfig> | undefined;
+        const activeTls = getActiveProfile().tlsFingerprint || createDefaultTlsFingerprint();
+        const targetConfig: TlsFingerprintConfig = incoming?.preset
+          ? {
+              enabled: incoming.enabled ?? true,
+              preset: incoming.preset,
+              minVersion: incoming.minVersion === 'TLSv1.3' ? 'TLSv1.3' : 'TLSv1.2',
+              maxVersion: incoming.maxVersion === 'TLSv1.2' ? 'TLSv1.2' : 'TLSv1.3',
+              ciphers: typeof incoming.ciphers === 'string' ? incoming.ciphers : activeTls.ciphers,
+              ecdhCurve: typeof incoming.ecdhCurve === 'string' ? incoming.ecdhCurve : activeTls.ecdhCurve,
+              sigalgs: typeof incoming.sigalgs === 'string' ? incoming.sigalgs : activeTls.sigalgs,
+              alpnProtocols: Array.isArray(incoming.alpnProtocols) ? incoming.alpnProtocols : activeTls.alpnProtocols,
+            }
+          : activeTls;
+        const result = await runLiveTlsFingerprintProbe(targetConfig);
+        res.json(result);
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'TLS probe failed' });
+      }
+    }),
+  );
+
+  // Chromium Extensions Manager Routes
+  app.post(
+    '/api/extensions',
+    asyncRoute(async (req, res) => {
+      try {
+        const ext = req.body as ChromiumExtension;
+        if (!ext?.id || !ext?.name) {
+          res.status(400).json({ error: 'Extension id and name are required' });
+          return;
+        }
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          const list = base.extensions || [];
+          const exists = list.some((e) => e.id === ext.id);
+          return {
+            ...base,
+            extensions: exists ? list.map((e) => (e.id === ext.id ? ext : e)) : [...list, ext],
+          };
+        });
+        extensionStore.writeExtensionPackage(ext);
+        await chromium.updateRuntimePolicies({ extensions: nextWorkspace.extensions });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to save extension' });
+      }
+    }),
+  );
+
+  app.delete(
+    '/api/extensions/:id',
+    asyncRoute(async (req, res) => {
+      try {
+        const existing = getExtensions().find((e) => e.id === req.params.id);
+        const nextWorkspace = vault.updateSnapshot((ws) => {
+          const base = normalizeWorkspaceSnapshot(ws);
+          return {
+            ...base,
+            extensions: (base.extensions || []).filter((e) => e.id !== req.params.id || e.builtIn),
+          };
+        });
+        if (existing && !existing.builtIn) {
+          extensionStore.removeExtensionPackage(existing);
+        }
+        await chromium.updateRuntimePolicies({ extensions: nextWorkspace.extensions });
+        res.json({ workspace: nextWorkspace });
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to delete extension' });
+      }
+    }),
+  );
+
+  // Upstream Proxy Connectivity Test & Network Clear
+  app.post(
+    '/api/proxy/test',
+    asyncRoute(async (req, res) => {
+      const result = await testUpstreamProxyConnectivity(req.body);
+      res.json(result);
+    }),
+  );
+
+  app.post('/api/logs/clear', (req, res) => {
+    const target = String(req.body?.target || 'all');
+    if (target === 'network' || target === 'all') networkBuffer.length = 0;
+    if (target === 'console' || target === 'all') consoleBuffer.length = 0;
+    res.json({ ok: true });
+  });
+}

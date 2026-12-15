@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "QA Accessibility Landmark Inspector",
+  "version": "1.0.2",
+  "description": "Marks interactive form fields and buttons with data-prism-a11y attributes during manual QA.",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

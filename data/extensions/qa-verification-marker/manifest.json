@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "QA Verification Marker",
+  "version": "1.0.0",
+  "description": "Adds test attribute to document root",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

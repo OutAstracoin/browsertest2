@@ -1,0 +1,101 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg: #f1f3f7;
+    --bg-canvas: #e9ecf2;
+    --surface: #ffffff;
+    --surface-elevated: #f3f5f9;
+    --surface-deep: #e6eaf1;
+    --sidebar-bg: #eef1f6;
+    --ink: #0b0d11;
+    --ink-muted: #4b5565;
+    --ink-faint: #64748b;
+    --accent: #e64500;
+    --accent-hover: #c93c00;
+    --accent-ink: #ffffff;
+    --accent-dim: rgba(230, 69, 0, 0.1);
+    --border: #d5dbe5;
+    --border-strong: #b4bfd0;
+    --grid-line: rgba(11, 13, 17, 0.045);
+    --success: #059669;
+    --warn: #d97706;
+    --danger: #dc2626;
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    color-scheme: light;
+  }
+
+  .dark {
+    --bg: #0b0d11;
+    --bg-canvas: #07090d;
+    --surface: #12151c;
+    --surface-elevated: #1a1e28;
+    --surface-deep: #080a0e;
+    --sidebar-bg: #0d1017;
+    --ink: #f0f4f8;
+    --ink-muted: #8b9bb4;
+    --ink-faint: #526077;
+    --accent: #ff4d00;
+    --accent-hover: #e04400;
+    --accent-ink: #000000;
+    --accent-dim: rgba(255, 77, 0, 0.12);
+    --border: #232936;
+    --border-strong: #384257;
+    --grid-line: rgba(255, 255, 255, 0.03);
+    --success: #10b981;
+    --warn: #f59e0b;
+    --danger: #ef4444;
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    font-size: 13px;
+  }
+
+  ::selection {
+    background: var(--accent);
+    color: #000000;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+  }
+
+  .font-brand {
+    font-family: "Syne", system-ui, sans-serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: "Space Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.blueprint-grid {
+  background-color: #050608;
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+.panel-chrome {
+  background-color: var(--surface);
+  border: 2px solid var(--border-strong);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Session State Banner Extension",
+  "version": "1.1.0",
+  "description": "Exposes window.__PRISM_EXTENSION_ACTIVE__ for verifying Chromium extension injection on target pages.",
+  "permissions": [
+    "storage",
+    "tabs"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

@@ -1,0 +1,568 @@
+export type WebRTCMode = 'default' | 'proxy-only-ice' | 'strict-block';
+
+export type NetworkThrottlePreset = 'none' | '4g' | '3g' | 'slow-3g' | 'offline';
+export type CpuThrottleRate = 1 | 2 | 4 | 6;
+
+export interface ThrottlingConfig {
+  cpuRate: CpuThrottleRate;
+  networkPreset: NetworkThrottlePreset;
+}
+
+export type TlsPresetId = 'native' | 'chrome-134' | 'firefox-136' | 'safari-18' | 'custom';
+
+export interface TlsFingerprintConfig {
+  enabled: boolean;
+  preset: TlsPresetId;
+  minVersion: 'TLSv1.2' | 'TLSv1.3';
+  maxVersion: 'TLSv1.2' | 'TLSv1.3';
+  ciphers: string;
+  ecdhCurve: string;
+  sigalgs: string;
+  alpnProtocols: string[];
+}
+
+export interface FingerprintConfig {
+  enabled: boolean;
+  canvasNoise: boolean;
+  audioNoise: boolean;
+  webglSpoof: boolean;
+  webglVendor: string;
+  webglRenderer: string;
+  platform: string;
+  hardwareConcurrency: number;
+  deviceMemory: number;
+  languages: string[];
+  screenWidth: number;
+  screenHeight: number;
+  timezone: string;
+  seed: number;
+}
+
+export interface CustomHeader {
+  id: string;
+  name: string;
+  value: string;
+  enabled: boolean;
+}
+
+export interface UpstreamProxyConfig {
+  enabled: boolean;
+  protocol: 'http' | 'https';
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+}
+
+export interface ChallengeConfig {
+  autoPauseOnDetection: boolean;
+  stagingBypassEnabled: boolean;
+  stagingBypassHeader: string;
+  stagingBypassToken: string;
+  autoSaveSessionAfterSolve: boolean;
+}
+
+export interface CookieItem {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: 'Strict' | 'Lax' | 'None';
+}
+
+export interface SavedSessionState {
+  savedAt: string;
+  url: string;
+  cookies: CookieItem[];
+  localStorage: Record<string, string>;
+  sessionStorage: Record<string, string>;
+}
+
+export interface BrowserProfile {
+  id: string;
+  name: string;
+  environment: 'local' | 'staging' | 'production' | 'privacy';
+  userAgent: string;
+  viewportWidth: number;
+  viewportHeight: number;
+  webrtcMode: WebRTCMode;
+  fingerprint: FingerprintConfig;
+  customHeaders: CustomHeader[];
+  upstreamProxy: UpstreamProxyConfig;
+  challengeConfig: ChallengeConfig;
+  autoSaveSession: boolean;
+  offlineMode: boolean;
+  throttling?: ThrottlingConfig;
+  tlsFingerprint?: TlsFingerprintConfig;
+  savedSession?: SavedSessionState;
+  updatedAt: string;
+}
+
+export interface NetworkLogEntry {
+  id: string;
+  timestamp: string;
+  method: string;
+  url: string;
+  host: string;
+  path: string;
+  status: number;
+  statusText: string;
+  type: 'http' | 'connect' | 'xhr' | 'document' | 'script' | 'asset';
+  source: 'proxy' | 'cdp';
+  route: string;
+  durationMs: number;
+  sizeBytes: number;
+  requestHeaders: Record<string, string>;
+  responseHeaders: Record<string, string>;
+  requestBody?: string;
+  responseBodySnippet?: string;
+  blocked?: boolean;
+  pluginTags?: string[];
+}
+
+export interface ConsoleLogEntry {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'warn' | 'error' | 'debug';
+  source: 'browser' | 'proxy' | 'macro' | 'privacy' | 'vault';
+  message: string;
+  detail?: string;
+}
+
+export type MacroActionType = 'goto' | 'click' | 'fill' | 'press' | 'wait' | 'assertText' | 'pauseForChallenge' | 'screenshot';
+
+export interface MacroStep {
+  id: string;
+  action: MacroActionType;
+  selector?: string;
+  value?: string;
+  description: string;
+  enabled: boolean;
+}
+
+export interface AutomationSuite {
+  id: string;
+  name: string;
+  targetUrl: string;
+  steps: MacroStep[];
+  scriptCode: string;
+  generatedPlaywrightCode?: string;
+  updatedAt: string;
+}
+
+export interface PluginRule {
+  id: string;
+  urlPattern: string;
+  action: 'add-header' | 'remove-header' | 'block' | 'tag';
+  headerName?: string;
+  headerValue?: string;
+  tagLabel?: string;
+}
+
+export interface PluginDefinition {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  enabled: boolean;
+  builtIn: boolean;
+  networkRules: PluginRule[];
+  pageInitScript?: string;
+}
+
+export interface SessionRecordingMeta {
+  id: string;
+  title: string;
+  profileId: string;
+  profileName: string;
+  targetUrl: string;
+  durationMs: number;
+  sizeBytes: number;
+  createdAt: string;
+  mimeType: string;
+  dataUrl?: string;
+}
+
+export interface VaultStateSummary {
+  initialized: boolean;
+  unlocked: boolean;
+  hasCustomPassphrase: boolean;
+  algorithm: string;
+  lastSavedAt: string | null;
+}
+
+export type MockMatchType = 'contains' | 'wildcard' | 'regex';
+
+export interface MockRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  method: 'ALL' | 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
+  matchType: MockMatchType;
+  urlPattern: string;
+  statusCode: number;
+  responseHeaders: Record<string, string>;
+  responseBody: string;
+  delayMs: number;
+  updatedAt: string;
+}
+
+export interface WorkspaceSnapshot {
+  version: number;
+  activeProfileId: string;
+  profiles: BrowserProfile[];
+  suites: AutomationSuite[];
+  plugins: PluginDefinition[];
+  recordings: SessionRecordingMeta[];
+  scrapeConfig?: ScrapeConfig;
+  scriptMonitorConfig?: ScriptMonitorConfig;
+  extensions?: ChromiumExtension[];
+  loadTestSuites?: LoadTestSuite[];
+  loadTestHistory?: LoadTestRunSummary[];
+  interceptorConfig?: RequestInterceptorConfig;
+  oauthTokens?: OAuthTokenEntry[];
+  mockRules?: MockRule[];
+}
+
+export interface OAuthTokenEntry {
+  id: string;
+  name: string;
+  accessToken: string;
+  tokenType: string;
+  headerName: string;
+  urlPattern: string;
+  scope?: string;
+  expiresAt?: string;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WebSocketFrameEntry {
+  id: string;
+  connectionId: string;
+  timestamp: string;
+  direction: 'sent' | 'received';
+  url: string;
+  opcode: number;
+  format: 'text' | 'binary';
+  payloadText?: string;
+  payloadBase64?: string;
+  byteLength: number;
+}
+
+export interface WebSocketConnectionInfo {
+  id: string;
+  url: string;
+  status: 'open' | 'closed' | 'error';
+  createdAt: string;
+  closedAt?: string;
+  frameCount: number;
+}
+
+export interface RequestInterceptorConfig {
+  enabled: boolean;
+  urlPattern: string;
+  methods: string[];
+}
+
+export interface InterceptedRequest {
+  requestId: string;
+  tabId: string;
+  timestamp: string;
+  method: string;
+  url: string;
+  resourceType: string;
+  headers: Record<string, string>;
+  postData?: string;
+}
+
+export interface InterceptorResolution {
+  action: 'forward' | 'drop' | 'mock';
+  method?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  postData?: string;
+  mockStatus?: number;
+  mockHeaders?: Record<string, string>;
+  mockBody?: string;
+}
+
+export interface ExportBundle {
+  schemaVersion: number;
+  exportedAt: string;
+  encrypted: boolean;
+  payload?: WorkspaceSnapshot;
+  ciphertext?: {
+    salt: string;
+    iv: string;
+    tag: string;
+    data: string;
+  };
+}
+
+export interface UrlFilterRule {
+  id: string;
+  pattern: string;
+  enabled: boolean;
+  note?: string;
+}
+
+export interface ScrapeConfig {
+  enabled: boolean;
+  captureNetworkPayloads: boolean;
+  captureStorageChanges: boolean;
+  captureMessaging: boolean;
+  writeExternalFile: boolean;
+  logFileName: string;
+  excludedUrlRules: UrlFilterRule[];
+}
+
+export interface ScriptMonitorConfig {
+  enabled: boolean;
+  blockDynamicEval: boolean;
+  blockWasm: boolean;
+  blockInlineScripts: boolean;
+  blockBlobWorkers: boolean;
+  blockedUrlPatterns: string[];
+}
+
+export interface ScrapedNetworkRecord {
+  id: string;
+  timestamp: string;
+  direction: 'sent' | 'received' | 'exchange';
+  method: string;
+  url: string;
+  status?: number;
+  headers: Record<string, string>;
+  bodySnippet?: string;
+  sizeBytes: number;
+}
+
+export interface StorageChangeRecord {
+  id: string;
+  timestamp: string;
+  storageType: 'localStorage' | 'sessionStorage' | 'cookie' | 'indexedDB' | 'cacheStorage' | 'serviceWorker';
+  operation: 'set' | 'remove' | 'clear' | 'snapshot' | 'register' | 'update';
+  url: string;
+  key: string;
+  oldValue?: string;
+  newValue?: string;
+  detail?: string;
+}
+
+export interface MessagingRecord {
+  id: string;
+  timestamp: string;
+  transport: 'websocket' | 'postMessage' | 'broadcastChannel' | 'eventSource';
+  direction: 'sent' | 'received';
+  url: string;
+  payload: string;
+  opcode?: string;
+}
+
+export interface ScriptCompilationEvent {
+  id: string;
+  timestamp: string;
+  url: string;
+  kind: 'external-script' | 'inline-script' | 'eval' | 'new-function' | 'wasm' | 'worker-blob' | 'bundler-sourcemap';
+  language: 'JavaScript' | 'WebAssembly';
+  lengthBytes: number;
+  blocked: boolean;
+  sourceMapUrl?: string;
+  hash?: string;
+  snippet?: string;
+}
+
+export interface BrowserTabInfo {
+  id: string;
+  url: string;
+  title: string;
+  active: boolean;
+}
+
+export interface ChromiumExtension {
+  id: string;
+  name: string;
+  version: string;
+  manifestVersion: 2 | 3;
+  description: string;
+  permissions: string[];
+  hostPatterns: string[];
+  contentScriptJs: string;
+  enabled: boolean;
+  builtIn: boolean;
+  folderName: string;
+}
+
+export interface LoadTestRequestTarget {
+  id: string;
+  name: string;
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+  enabled: boolean;
+}
+
+export interface LoadTestConfig {
+  suiteName: string;
+  concurrency: number;
+  totalRequests: number;
+  timeoutMs: number;
+  delayBetweenRequestsMs: number;
+  respectProfileHeaders: boolean;
+  targets: LoadTestRequestTarget[];
+}
+
+export interface LoadTestSample {
+  seq: number;
+  timestamp: string;
+  targetId: string;
+  method: string;
+  url: string;
+  status: number;
+  durationMs: number;
+  sizeBytes: number;
+  rateLimited: boolean;
+  retryAfter?: string;
+  error?: string;
+}
+
+export interface LoadTestEndpointStats {
+  targetId: string;
+  method: string;
+  url: string;
+  count: number;
+  success2xx: number;
+  rateLimited429: number;
+  errors: number;
+  avgMs: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+export interface LoadTestLatencyBucket {
+  label: string;
+  count: number;
+}
+
+export interface LoadTestRunSummary {
+  id: string;
+  suiteName: string;
+  status: 'running' | 'completed' | 'aborted';
+  startedAt: string;
+  endedAt?: string;
+  elapsedMs: number;
+  concurrency: number;
+  plannedRequests: number;
+  completedRequests: number;
+  success2xx: number;
+  redirect3xx: number;
+  clientError4xx: number;
+  rateLimited429: number;
+  serverError5xx: number;
+  networkErrors: number;
+  minMs: number;
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  requestsPerSec: number;
+  statusCounts: Record<string, number>;
+  endpointStats: LoadTestEndpointStats[];
+  latencyBuckets: LoadTestLatencyBucket[];
+  recentSamples: LoadTestSample[];
+}
+
+export interface LoadTestSuite {
+  id: string;
+  name: string;
+  config: LoadTestConfig;
+  updatedAt: string;
+}
+
+export type FuzzCategory = 'malformed' | 'sqli' | 'boundary' | 'custom';
+export type FuzzSurface = 'query' | 'json-body' | 'header';
+export type FuzzFindingSeverity = 'anomaly' | 'warning' | 'handled' | 'error';
+
+export interface FuzzPayloadTemplate {
+  id: string;
+  category: FuzzCategory;
+  label: string;
+  payload: string;
+  rawBodyOverride?: boolean;
+  rationale: string;
+}
+
+export interface FuzzRunConfig {
+  targetName: string;
+  method: string;
+  targetUrl: string;
+  headers: Record<string, string>;
+  baseBody?: string;
+  queryParamName: string;
+  bodyFieldName: string;
+  headerTargetName: string;
+  categories: FuzzCategory[];
+  surfaces: FuzzSurface[];
+  customPayloads?: string[];
+  concurrency: number;
+  timeoutMs: number;
+  maxCases: number;
+}
+
+export interface FuzzMutationCase {
+  id: string;
+  category: FuzzCategory;
+  surface: FuzzSurface;
+  label: string;
+  payloadPreview: string;
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+  body?: string;
+  rawBodyOverride?: boolean;
+}
+
+export interface FuzzCaseResult {
+  id: string;
+  timestamp: string;
+  category: FuzzCategory;
+  surface: FuzzSurface;
+  label: string;
+  payloadPreview: string;
+  method: string;
+  url: string;
+  status: number;
+  durationMs: number;
+  sizeBytes: number;
+  severity: FuzzFindingSeverity;
+  findings: string[];
+  responseSnippet: string;
+  error?: string;
+}
+
+export interface FuzzRunSummary {
+  id: string;
+  targetName: string;
+  targetUrl: string;
+  method: string;
+  status: 'running' | 'completed' | 'aborted';
+  startedAt: string;
+  endedAt?: string;
+  plannedCases: number;
+  completedCases: number;
+  anomalies: number;
+  warnings: number;
+  handled: number;
+  errors: number;
+  avgMs: number;
+  results: FuzzCaseResult[];
+}
+

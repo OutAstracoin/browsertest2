@@ -1,0 +1,25 @@
+appId: com.prismqa.workbench
+productName: PrismQA Workbench
+asar: true
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!node_modules/**/*"
+  - "!**/*.map"
+linux:
+  target:
+    - AppImage
+    - tar.gz
+  category: Development
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.developer-tools
+win:
+  target:
+    - nsis
+    - portable
