@@ -96,10 +96,19 @@ export function useWorkbenchSocket(options: UseWorkbenchSocketOptions) {
       wsRef.current = ws;
 
       ws.onopen = () => {
-        setConnected(true);
+        if (!closed) setConnected(true);
+      };
+
+      ws.onerror = () => {
+        try {
+          ws.close();
+        } catch {
+          // Ignore close errors
+        }
       };
 
       ws.onmessage = (evt) => {
+        if (closed) return;
         try {
           const msg = JSON.parse(evt.data as string) as { type: string; payload: unknown };
           switch (msg.type) {
@@ -172,8 +181,8 @@ export function useWorkbenchSocket(options: UseWorkbenchSocketOptions) {
       };
 
       ws.onclose = () => {
-        setConnected(false);
         if (!closed) {
+          setConnected(false);
           reconnectTimer = window.setTimeout(connect, 1500);
         }
       };

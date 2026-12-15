@@ -166,8 +166,9 @@ export class ApiFuzzRunner extends EventEmitter {
     const worker = async (): Promise<void> => {
       while (!controller.signal.aborted) {
         const idx = nextIndex++;
-        if (idx >= cases.length) break;
-        await executeOne(cases[idx]);
+        const fuzzCase = cases[idx];
+        if (!fuzzCase) break;
+        await executeOne(fuzzCase);
       }
     };
 

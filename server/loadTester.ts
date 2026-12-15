@@ -118,6 +118,7 @@ export class LoadTestRunner extends EventEmitter {
 
     const executeOne = async (seq: number): Promise<void> => {
       const target = enabledTargets[seq % enabledTargets.length];
+      if (!target) return;
       const reqHeaders: Record<string, string> = {
         ...profileHeaders,
         ...target.headers,

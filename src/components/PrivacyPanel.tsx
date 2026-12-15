@@ -1,25 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, Check, Activity, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Plus, Trash2, Check, Activity } from 'lucide-react';
 import { createDefaultTlsFingerprint, USER_AGENT_PRESETS } from '../shared/defaults';
-import { TLS_FINGERPRINT_PRESETS, computeTlsFingerprintSummary } from '../shared/tls';
-import type { BrowserProfile, CustomHeader, TlsFingerprintConfig, TlsPresetId, WebRTCMode } from '../shared/types';
+import type {
+  BrowserProfile,
+  CustomHeader,
+  TlsFingerprintConfig,
+  TlsProbeResult,
+  WebRTCMode,
+} from '../shared/types';
+import { TlsCipherPinningSection } from './TlsCipherPinningSection';
 
-export interface TlsProbeResult {
-  ok: boolean;
-  preset: TlsPresetId;
-  enabled: boolean;
-  negotiatedProtocol: string | null;
-  negotiatedCipher: string | null;
-  standardCipherName: string | null;
-  alpnProtocol: string | false | null;
-  ephemeralKeyInfo: string | null;
-  authorized: boolean;
-  ja3String: string;
-  ja3Hash: string;
-  ja4String: string;
-  testedAt: string;
-  error?: string;
-}
+export type { TlsProbeResult };
 
 interface PrivacyPanelProps {
   profile: BrowserProfile;
@@ -45,18 +36,26 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
   const [newHeaderValue, setNewHeaderValue] = useState('');
   const [proxyTestMsg, setProxyTestMsg] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
-  const [tlsProbeResult, setTlsProbeResult] = useState<TlsProbeResult | null>(null);
-  const [tlsProbeLoading, setTlsProbeLoading] = useState(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setDraft(profile);
   }, [profile]);
 
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
+
   const applyAndSave = async (next: BrowserProfile) => {
     setDraft(next);
     await onSaveProfile(next);
     setSavedMsg('Applied to active Chromium session and middleman proxy.');
-    setTimeout(() => setSavedMsg(null), 2500);
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => setSavedMsg(null), 2500);
   };
 
   const handleAddHeader = async (e: React.FormEvent) => {
@@ -80,44 +79,18 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
   };
 
   const tlsConfig: TlsFingerprintConfig = draft.tlsFingerprint || createDefaultTlsFingerprint('chrome-134');
-  const tlsSummary = useMemo(() => computeTlsFingerprintSummary(tlsConfig), [tlsConfig]);
 
   const updateTlsConfig = (patch: Partial<TlsFingerprintConfig>) => {
-    setDraft({
-      ...draft,
-      tlsFingerprint: {
-        ...tlsConfig,
-        ...patch,
-      },
+    setDraft((prev) => {
+      const currentTls = prev.tlsFingerprint || createDefaultTlsFingerprint('chrome-134');
+      return {
+        ...prev,
+        tlsFingerprint: {
+          ...currentTls,
+          ...patch,
+        },
+      };
     });
-  };
-
-  const handleRunTlsProbe = async () => {
-    if (!onProbeTls) return;
-    setTlsProbeLoading(true);
-    try {
-      const res = await onProbeTls(tlsConfig);
-      setTlsProbeResult(res);
-    } catch (err) {
-      setTlsProbeResult({
-        ok: false,
-        preset: tlsConfig.preset,
-        enabled: tlsConfig.enabled,
-        negotiatedProtocol: null,
-        negotiatedCipher: null,
-        standardCipherName: null,
-        alpnProtocol: null,
-        ephemeralKeyInfo: null,
-        authorized: false,
-        ja3String: tlsSummary.ja3String,
-        ja3Hash: tlsSummary.ja3Hash,
-        ja4String: tlsSummary.ja4String,
-        testedAt: new Date().toISOString(),
-        error: err instanceof Error ? err.message : 'TLS probe failed',
-      });
-    } finally {
-      setTlsProbeLoading(false);
-    }
   };
 
   return (
@@ -580,228 +553,12 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
           </div>
         </section>
 
-        {/* JA3 / JA4 TLS ClientHello Simulation */}
-        <section className="lg:col-span-2 p-5 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--ink)]">
-                JA3 / JA4 TLS ClientHello Fingerprint Simulation
-              </h2>
-              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                Configure TLS cipher suite ordering, ECDH curves, signature algorithms, and ALPN extensions applied to outbound HTTPS proxy requests and compatibility probes.
-              </p>
-            </div>
-            {onProbeTls && (
-              <button
-                type="button"
-                data-testid="run-tls-probe-btn"
-                disabled={tlsProbeLoading}
-                onClick={() => void handleRunTlsProbe()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-xs uppercase text-[var(--ink)] disabled:opacity-50"
-              >
-                <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-                <span>{tlsProbeLoading ? 'Running TLS Probe...' : 'Run Live TLS Probe'}</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 border border-[var(--border)] bg-[var(--surface-deep)] px-3.5 py-2.5">
-            <label className="flex items-center gap-2.5 text-xs font-medium text-[var(--ink)] cursor-pointer">
-              <input
-                type="checkbox"
-                data-testid="tls-fingerprint-enabled"
-                checked={tlsConfig.enabled}
-                onChange={(e) => updateTlsConfig({ enabled: e.target.checked })}
-              />
-              <span>Enable Custom TLS ClientHello Parameters on Middleman Proxy HTTPS Connections</span>
-            </label>
-            <span className="font-mono text-[10px] uppercase text-[var(--ink-faint)]">
-              Certificate verification strictly enforced (rejectUnauthorized: true)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label htmlFor="tls-preset-select" className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
-                Browser TLS Preset
-              </label>
-              <select
-                id="tls-preset-select"
-                data-testid="tls-preset-select"
-                value={tlsConfig.preset}
-                onChange={(e) => {
-                  const nextId = e.target.value as TlsPresetId;
-                  const presetDef = TLS_FINGERPRINT_PRESETS.find((p) => p.id === nextId);
-                  if (presetDef) {
-                    updateTlsConfig({ ...presetDef.config });
-                  } else {
-                    updateTlsConfig({ preset: 'custom', enabled: true });
-                  }
-                }}
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-3 py-2 text-xs font-mono"
-              >
-                {TLS_FINGERPRINT_PRESETS.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-                <option value="custom">Custom OpenSSL Cipher / Curve Spec</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="tls-min-version" className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
-                Min TLS Version
-              </label>
-              <select
-                id="tls-min-version"
-                value={tlsConfig.minVersion}
-                onChange={(e) =>
-                  updateTlsConfig({
-                    preset: 'custom',
-                    minVersion: e.target.value as 'TLSv1.2' | 'TLSv1.3',
-                  })
-                }
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-3 py-2 text-xs font-mono"
-              >
-                <option value="TLSv1.2">TLS 1.2</option>
-                <option value="TLSv1.3">TLS 1.3</option>
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="tls-max-version" className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
-                Max TLS Version
-              </label>
-              <select
-                id="tls-max-version"
-                value={tlsConfig.maxVersion}
-                onChange={(e) =>
-                  updateTlsConfig({
-                    preset: 'custom',
-                    maxVersion: e.target.value as 'TLSv1.2' | 'TLSv1.3',
-                  })
-                }
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-3 py-2 text-xs font-mono"
-              >
-                <option value="TLSv1.3">TLS 1.3</option>
-                <option value="TLSv1.2">TLS 1.2</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-3">
-              <label htmlFor="tls-ciphers" className="block text-xs text-[var(--ink-muted)] mb-1">
-                Cipher Suites (Colon-separated OpenSSL order)
-              </label>
-              <input
-                id="tls-ciphers"
-                type="text"
-                value={tlsConfig.ciphers}
-                onChange={(e) => updateTlsConfig({ preset: 'custom', ciphers: e.target.value })}
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-2.5 py-1.5 text-xs font-mono"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="tls-curves" className="block text-xs text-[var(--ink-muted)] mb-1">
-                ECDH Curves
-              </label>
-              <input
-                id="tls-curves"
-                type="text"
-                value={tlsConfig.ecdhCurve}
-                onChange={(e) => updateTlsConfig({ preset: 'custom', ecdhCurve: e.target.value })}
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-2.5 py-1.5 text-xs font-mono"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="tls-sigalgs" className="block text-xs text-[var(--ink-muted)] mb-1">
-                Signature Algorithms
-              </label>
-              <input
-                id="tls-sigalgs"
-                type="text"
-                value={tlsConfig.sigalgs}
-                onChange={(e) => updateTlsConfig({ preset: 'custom', sigalgs: e.target.value })}
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-2.5 py-1.5 text-xs font-mono"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="tls-alpn" className="block text-xs text-[var(--ink-muted)] mb-1">
-                ALPN Protocols (comma-separated)
-              </label>
-              <input
-                id="tls-alpn"
-                type="text"
-                value={(tlsConfig.alpnProtocols || []).join(', ')}
-                onChange={(e) =>
-                  updateTlsConfig({
-                    preset: 'custom',
-                    alpnProtocols: e.target.value
-                      .split(',')
-                      .map((p) => p.trim())
-                      .filter(Boolean),
-                  })
-                }
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-2.5 py-1.5 text-xs font-mono"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 p-3.5 border border-[var(--border)] bg-[var(--surface-deep)] font-mono text-xs">
-            <div>
-              <div className="text-[10px] uppercase text-[var(--ink-faint)]">Simulated JA3 MD5 Hash</div>
-              <div data-testid="tls-ja3-hash" className="text-sm font-bold text-[var(--accent)] tabular-nums mt-0.5">
-                {tlsSummary.ja3Hash}
-              </div>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase text-[var(--ink-faint)]">Simulated JA4 Signature</div>
-              <div data-testid="tls-ja4-string" className="text-sm font-bold text-[var(--ink)] tabular-nums mt-0.5">
-                {tlsSummary.ja4String}
-              </div>
-            </div>
-            <div className="md:col-span-2">
-              <div className="text-[10px] uppercase text-[var(--ink-faint)]">JA3 ClientHello Tuple</div>
-              <div className="text-[11px] text-[var(--ink-muted)] break-all mt-0.5">{tlsSummary.ja3String}</div>
-            </div>
-          </div>
-
-          {tlsProbeResult && (
-            <div
-              data-testid="tls-probe-result"
-              className={`p-3.5 border font-mono text-xs space-y-1.5 ${
-                tlsProbeResult.ok
-                  ? 'border-emerald-500/40 bg-emerald-500/5 text-[var(--ink)]'
-                  : 'border-red-500/40 bg-red-500/10 text-red-400'
-              }`}
-            >
-              {tlsProbeResult.ok ? (
-                <>
-                  <div className="font-bold text-emerald-500">
-                    Loopback TLS Handshake Verified · {tlsProbeResult.negotiatedProtocol} · Authorized:{' '}
-                    {String(tlsProbeResult.authorized)}
-                  </div>
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    Cipher: {tlsProbeResult.negotiatedCipher} ({tlsProbeResult.standardCipherName}) · ALPN:{' '}
-                    {tlsProbeResult.alpnProtocol || 'none'} · Key Exchange:{' '}
-                    {tlsProbeResult.ephemeralKeyInfo || 'TLS 1.3 default'}
-                  </div>
-                </>
-              ) : (
-                <div>TLS Probe Error: {tlsProbeResult.error}</div>
-              )}
-            </div>
-          )}
-
-          <p className="text-[11px] font-mono text-[var(--ink-faint)]">
-            Scope note: Applies OpenSSL ClientHello ordering to Middleman Proxy HTTPS forwarding and loopback probes for reproducible TLS compatibility testing; Chromium&apos;s native BoringSSL stack still handles direct CONNECT tunnels and this feature does not guarantee bypassing third-party bot-detection systems.
-          </p>
-        </section>
+        {/* Granular TLS Cipher Suite Selection & Certificate Pinning */}
+        <TlsCipherPinningSection
+          tlsConfig={tlsConfig}
+          onUpdateTlsConfig={updateTlsConfig}
+          onProbeTls={onProbeTls}
+        />
       </div>
     </div>
   );

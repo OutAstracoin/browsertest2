@@ -194,7 +194,8 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
     '/api/tabs/:id/activate',
     asyncRoute(async (req, res) => {
       try {
-        await chromium.activateTab(req.params.id);
+        const tabId = req.params.id || '';
+        await chromium.activateTab(tabId);
         res.json({ browser: chromium.getStatus() });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to switch tab' });
@@ -206,7 +207,8 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
     '/api/tabs/:id',
     asyncRoute(async (req, res) => {
       try {
-        await chromium.closeTab(req.params.id);
+        const tabId = req.params.id || '';
+        await chromium.closeTab(tabId);
         res.json({ browser: chromium.getStatus() });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to close tab' });
@@ -337,15 +339,20 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
             throw new Error('At least one profile must remain.');
           }
           const filtered = base.profiles.filter((p) => p.id !== id);
+          const nextActiveId =
+            base.activeProfileId === id ? filtered[0]?.id || base.activeProfileId : base.activeProfileId;
           return {
             ...base,
-            activeProfileId: base.activeProfileId === id ? filtered[0].id : base.activeProfileId,
+            activeProfileId: nextActiveId,
             profiles: filtered,
           };
         });
         if (wasActive) {
-          const fallback = nextWorkspace.profiles.find((p) => p.id === nextWorkspace.activeProfileId) || nextWorkspace.profiles[0];
-          await chromium.launch(fallback, nextWorkspace.plugins, chromium.getStatus().currentUrl || '/sandbox/shop');
+          const fallback =
+            nextWorkspace.profiles.find((p) => p.id === nextWorkspace.activeProfileId) || nextWorkspace.profiles[0];
+          if (fallback) {
+            await chromium.launch(fallback, nextWorkspace.plugins, chromium.getStatus().currentUrl || '/sandbox/shop');
+          }
         }
         broadcastWs({ type: 'state-sync', payload: getStatePayload() });
         res.json({ workspace: nextWorkspace, browser: chromium.getStatus() });

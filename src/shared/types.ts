@@ -10,6 +10,34 @@ export interface ThrottlingConfig {
 
 export type TlsPresetId = 'native' | 'chrome-134' | 'firefox-136' | 'safari-18' | 'custom';
 
+export type CertificatePinType = 'spki-sha256' | 'cert-sha256';
+export type CertificatePinMode = 'enforce' | 'report-only';
+export type CertificatePinEvaluationStatus = 'no-pin' | 'matched' | 'mismatch-enforced' | 'mismatch-report-only';
+
+export interface CertificatePinRule {
+  id: string;
+  hostPattern: string;
+  pinType: CertificatePinType;
+  hashes: string[];
+  mode: CertificatePinMode;
+  enabled: boolean;
+  note?: string;
+  createdAt: string;
+}
+
+export interface CertificatePinEvaluation {
+  hostname: string;
+  status: CertificatePinEvaluationStatus;
+  matched: boolean;
+  enforcedFailure: boolean;
+  ruleId?: string;
+  hostPattern?: string;
+  pinType?: CertificatePinType;
+  mode?: CertificatePinMode;
+  matchedHash?: string;
+  reason: string;
+}
+
 export interface TlsFingerprintConfig {
   enabled: boolean;
   preset: TlsPresetId;
@@ -19,7 +47,30 @@ export interface TlsFingerprintConfig {
   ecdhCurve: string;
   sigalgs: string;
   alpnProtocols: string[];
+  certificatePins?: CertificatePinRule[];
 }
+
+export interface TlsProbeResult {
+  ok: boolean;
+  preset: TlsPresetId;
+  enabled: boolean;
+  negotiatedProtocol: string | null;
+  negotiatedCipher: string | null;
+  standardCipherName: string | null;
+  alpnProtocol: string | false | null;
+  ephemeralKeyInfo: string | null;
+  authorized: boolean;
+  ja3String: string;
+  ja3Hash: string;
+  ja4String: string;
+  testedAt: string;
+  peerCertSha256?: string | null;
+  peerSpkiSha256?: string | null;
+  peerSubject?: string | null;
+  pinEvaluation?: CertificatePinEvaluation | null;
+  error?: string;
+}
+
 
 export interface FingerprintConfig {
   enabled: boolean;
@@ -268,6 +319,7 @@ export interface RequestInterceptorConfig {
   enabled: boolean;
   urlPattern: string;
   methods: string[];
+  resourceTypes?: string[];
 }
 
 export interface InterceptedRequest {

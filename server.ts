@@ -87,7 +87,11 @@ export async function startWorkbenchServer(
   let localOrigin = `http://127.0.0.1:${requestedPort || 3000}`;
 
   const app = express();
+  app.disable('x-powered-by');
   app.use(express.json({ limit: '25mb' }));
+  app.get('/favicon.ico', (_req, res) => {
+    res.status(204).end();
+  });
 
   const vault = new EncryptedVaultStore(dataDir);
   let offlineMemorySnapshot: WorkspaceSnapshot = normalizeWorkspaceSnapshot(
@@ -106,7 +110,9 @@ export async function startWorkbenchServer(
 
   const getActiveProfile = (): BrowserProfile => {
     const snap = getActiveSnapshot();
-    return snap.profiles.find((p) => p.id === snap.activeProfileId) || snap.profiles[0];
+    const matched = snap.profiles.find((p) => p.id === snap.activeProfileId) || snap.profiles[0];
+    if (matched) return matched;
+    return createInitialWorkspaceSnapshot().profiles[0];
   };
 
   const getPlugins = (): PluginDefinition[] => getActiveSnapshot().plugins;

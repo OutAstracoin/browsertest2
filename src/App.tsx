@@ -775,6 +775,7 @@ export default function App() {
                 interceptorConfig={interceptorConfig}
                 pendingIntercepts={pendingIntercepts}
                 onUpdateInterceptorConfig={async (cfg: RequestInterceptorConfig) => {
+                  const prevEnabled = interceptorConfig.enabled;
                   const res = await apiJson<{ workspace: WorkspaceSnapshot; pendingIntercepts: InterceptedRequest[] }>(
                     '/api/interceptor/config',
                     {
@@ -784,11 +785,13 @@ export default function App() {
                   );
                   applyWorkspaceSnapshot(res.workspace);
                   setPendingIntercepts(res.pendingIntercepts || []);
-                  showToast(
-                    cfg.enabled
-                      ? 'Request Interceptor enabled — matching requests will pause for inspection.'
-                      : 'Request Interceptor disabled — queued requests forwarded.',
-                  );
+                  if (cfg.enabled !== prevEnabled) {
+                    showToast(
+                      cfg.enabled
+                        ? 'Request Interceptor enabled — matching requests will pause for inspection.'
+                        : 'Request Interceptor disabled — queued requests forwarded.',
+                    );
+                  }
                 }}
                 onResolveIntercept={async (requestId: string, resolution: InterceptorResolution) => {
                   const res = await apiJson<{ pendingIntercepts: InterceptedRequest[] }>(
@@ -807,6 +810,14 @@ export default function App() {
                   );
                   setPendingIntercepts(res.pendingIntercepts || []);
                   showToast(`Forwarded ${res.forwarded} paused request(s).`);
+                }}
+                onDropAllIntercepts={async () => {
+                  const res = await apiJson<{ dropped: number; pendingIntercepts: InterceptedRequest[] }>(
+                    '/api/interceptor/drop-all',
+                    { method: 'POST' },
+                  );
+                  setPendingIntercepts(res.pendingIntercepts || []);
+                  showToast(`Dropped ${res.dropped} paused request(s).`);
                 }}
                 onExportHar={() => handleDownloadHar(true)}
                 onExportPostman={handleDownloadPostman}

@@ -2,8 +2,10 @@ import type { Express } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDefaultTlsFingerprint, normalizeWorkspaceSnapshot } from '../../src/shared/defaults';
+import { normalizeInterceptorConfig } from '../../src/shared/interceptor';
 import { clampMockDelayMs, clampMockStatusCode, validateMockRulePattern } from '../../src/shared/mockRules';
 import { shouldScrapeUrl } from '../../src/shared/rules';
+import { sanitizeCertificatePins } from '../../src/shared/tls';
 import type {
   ChromiumExtension,
   InterceptorResolution,
@@ -182,13 +184,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     asyncRoute(async (req, res) => {
       try {
         const body = (req.body || {}) as Partial<RequestInterceptorConfig>;
-        const cfg: RequestInterceptorConfig = {
-          enabled: Boolean(body.enabled),
-          urlPattern: typeof body.urlPattern === 'string' ? body.urlPattern : '',
-          methods: Array.isArray(body.methods)
-            ? body.methods.map((m) => String(m).toUpperCase()).filter(Boolean)
-            : ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-        };
+        const cfg = normalizeInterceptorConfig(body);
         const nextWorkspace = vault.updateSnapshot((ws) => ({
           ...normalizeWorkspaceSnapshot(ws),
           interceptorConfig: cfg,
@@ -206,14 +202,10 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     '/api/interceptor/resolve/:requestId',
     asyncRoute(async (req, res) => {
       try {
-        const body = (req.body || {}) as InterceptorResolution;
-        if (!body.action || !['forward', 'drop', 'mock'].includes(body.action)) {
-          res.status(400).json({ error: 'Invalid interceptor resolution action' });
-          return;
-        }
-        const ok = await chromium.resolveIntercept(req.params.requestId, body);
-        if (!ok) {
-          res.status(404).json({ error: 'Paused request no longer exists or already resolved' });
+        const body = (req.body || {}) as Partial<InterceptorResolution>;
+        const result = await chromium.resolveIntercept(req.params.requestId, body);
+        if (!result.ok) {
+          res.status(result.status).json({ error: result.error || 'Failed to resolve intercepted request' });
           return;
         }
         res.json({ ok: true, pendingIntercepts: chromium.getPendingIntercepts() });
@@ -231,6 +223,18 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
         res.json({ ok: true, forwarded, pendingIntercepts: chromium.getPendingIntercepts() });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to forward queued requests' });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/interceptor/drop-all',
+    asyncRoute(async (_req, res) => {
+      try {
+        const dropped = await chromium.dropAllIntercepts();
+        res.json({ ok: true, dropped, pendingIntercepts: chromium.getPendingIntercepts() });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to drop queued requests' });
       }
     }),
   );
@@ -394,18 +398,25 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
       try {
         const incoming = req.body as Partial<TlsFingerprintConfig> | undefined;
         const activeTls = getActiveProfile().tlsFingerprint || createDefaultTlsFingerprint();
-        const targetConfig: TlsFingerprintConfig = incoming?.preset
-          ? {
-              enabled: incoming.enabled ?? true,
-              preset: incoming.preset,
-              minVersion: incoming.minVersion === 'TLSv1.3' ? 'TLSv1.3' : 'TLSv1.2',
-              maxVersion: incoming.maxVersion === 'TLSv1.2' ? 'TLSv1.2' : 'TLSv1.3',
-              ciphers: typeof incoming.ciphers === 'string' ? incoming.ciphers : activeTls.ciphers,
-              ecdhCurve: typeof incoming.ecdhCurve === 'string' ? incoming.ecdhCurve : activeTls.ecdhCurve,
-              sigalgs: typeof incoming.sigalgs === 'string' ? incoming.sigalgs : activeTls.sigalgs,
-              alpnProtocols: Array.isArray(incoming.alpnProtocols) ? incoming.alpnProtocols : activeTls.alpnProtocols,
-            }
-          : activeTls;
+        const targetConfig: TlsFingerprintConfig =
+          incoming && typeof incoming === 'object' && Object.keys(incoming).length > 0
+            ? {
+                enabled: incoming.enabled ?? activeTls.enabled,
+                preset: incoming.preset || activeTls.preset,
+                minVersion: incoming.minVersion === 'TLSv1.3' ? 'TLSv1.3' : 'TLSv1.2',
+                maxVersion: incoming.maxVersion === 'TLSv1.2' ? 'TLSv1.2' : 'TLSv1.3',
+                ciphers: typeof incoming.ciphers === 'string' ? incoming.ciphers : activeTls.ciphers,
+                ecdhCurve: typeof incoming.ecdhCurve === 'string' ? incoming.ecdhCurve : activeTls.ecdhCurve,
+                sigalgs: typeof incoming.sigalgs === 'string' ? incoming.sigalgs : activeTls.sigalgs,
+                alpnProtocols: Array.isArray(incoming.alpnProtocols) ? incoming.alpnProtocols : activeTls.alpnProtocols,
+                certificatePins: Array.isArray(incoming.certificatePins)
+                  ? sanitizeCertificatePins(incoming.certificatePins)
+                  : sanitizeCertificatePins(activeTls.certificatePins),
+              }
+            : {
+                ...activeTls,
+                certificatePins: sanitizeCertificatePins(activeTls.certificatePins),
+              };
         const result = await runLiveTlsFingerprintProbe(targetConfig);
         res.json(result);
       } catch (err) {

@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Trash2,
   Plus,
@@ -10,10 +10,6 @@ import {
   Copy,
   Check,
   PauseCircle,
-  Play,
-  XCircle,
-  FastForward,
-  SlidersHorizontal,
   Braces,
   Download,
   Radio,
@@ -22,9 +18,8 @@ import {
   BarChart3,
   GitCompare,
 } from 'lucide-react';
-import { buildCurlBashCommand, networkEntryToCurlBash } from '../shared/curl';
+import { networkEntryToCurlBash } from '../shared/curl';
 import type { ParsedGraphQLTrafficItem } from '../shared/graphql';
-import { formatHeadersMapToText, parseHeadersTextToMap } from '../shared/interceptor';
 import type {
   ConsoleLogEntry,
   CookieItem,
@@ -44,6 +39,9 @@ const GraphQLInspectorPanel = lazy(() =>
 const WebSocketInspectorPanel = lazy(() =>
   import('./WebSocketInspectorPanel').then((m) => ({ default: m.WebSocketInspectorPanel })),
 );
+const RequestInterceptorPanel = lazy(() =>
+  import('./RequestInterceptorPanel').then((m) => ({ default: m.RequestInterceptorPanel })),
+);
 
 interface InspectorPanelProps {
   networkLogs: NetworkLogEntry[];
@@ -59,6 +57,7 @@ interface InspectorPanelProps {
   onUpdateInterceptorConfig: (cfg: RequestInterceptorConfig) => Promise<void>;
   onResolveIntercept: (requestId: string, resolution: InterceptorResolution) => Promise<void>;
   onForwardAllIntercepts: () => Promise<void>;
+  onDropAllIntercepts: () => Promise<void>;
   onExportHar: () => void;
   onExportPostman: (entries: NetworkLogEntry[]) => void;
   onExportShellScript: (entries: NetworkLogEntry[]) => void;
@@ -71,8 +70,6 @@ interface InspectorPanelProps {
   onClearCookies: () => Promise<void>;
   onClearLogs: (target: 'network' | 'console') => void;
 }
-
-const INTERCEPT_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
   try {
@@ -113,6 +110,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpdateInterceptorConfig,
   onResolveIntercept,
   onForwardAllIntercepts,
+  onDropAllIntercepts,
   onExportHar,
   onExportPostman,
   onExportShellScript,
@@ -135,51 +133,20 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [compareIds, setCompareIds] = useState<[string | null, string | null]>([null, null]);
   const [consoleLevel, setConsoleLevel] = useState<string>('ALL');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
 
-  // Interceptor filter draft & active paused request editor state
-  const [urlPatternDraft, setUrlPatternDraft] = useState(interceptorConfig.urlPattern);
-  const [methodsDraft, setMethodsDraft] = useState<string[]>(interceptorConfig.methods);
-  const [selectedInterceptId, setSelectedInterceptId] = useState<string | null>(null);
-  const [editMethod, setEditMethod] = useState('GET');
-  const [editUrl, setEditUrl] = useState('');
-  const [editHeadersText, setEditHeadersText] = useState('');
-  const [editBody, setEditBody] = useState('');
-  const [mockMode, setMockMode] = useState(false);
-  const [mockStatus, setMockStatus] = useState('200');
-  const [mockBody, setMockBody] = useState('{"intercepted":true,"mocked":true}');
-  const [resolvingId, setResolvingId] = useState<string | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const [cookieName, setCookieName] = useState('');
   const [cookieValue, setCookieValue] = useState('');
   const [cookieDomain, setCookieDomain] = useState('127.0.0.1');
   const [cookiePath, setCookiePath] = useState('/');
-
-  useEffect(() => {
-    setUrlPatternDraft(interceptorConfig.urlPattern);
-    setMethodsDraft(interceptorConfig.methods);
-  }, [interceptorConfig.urlPattern, interceptorConfig.methods]);
-
-  const activeIntercept = useMemo(() => {
-    if (pendingIntercepts.length === 0) return null;
-    if (selectedInterceptId) {
-      const found = pendingIntercepts.find((item) => item.requestId === selectedInterceptId);
-      if (found) return found;
-    }
-    return pendingIntercepts[0];
-  }, [pendingIntercepts, selectedInterceptId]);
-
-  useEffect(() => {
-    if (!activeIntercept) {
-      setSelectedInterceptId(null);
-      return;
-    }
-    setSelectedInterceptId(activeIntercept.requestId);
-    setEditMethod(activeIntercept.method);
-    setEditUrl(activeIntercept.url);
-    setEditHeadersText(formatHeadersMapToText(activeIntercept.headers));
-    setEditBody(activeIntercept.postData || '');
-    setMockMode(false);
-  }, [activeIntercept?.requestId]);
 
   const filteredNetwork = useMemo(() => {
     return networkLogs.filter((entry) => {
@@ -262,62 +229,23 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     await copyTextWithFallback(curlCmd);
     setCopiedId(id);
     onNotify('Copied request as cURL (bash).');
-    window.setTimeout(() => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
       setCopiedId((curr) => (curr === id ? null : curr));
+      copiedTimerRef.current = null;
     }, 1800);
   };
 
-  const handleToggleInterceptor = async () => {
-    await onUpdateInterceptorConfig({
-      enabled: !interceptorConfig.enabled,
-      urlPattern: urlPatternDraft,
-      methods: methodsDraft,
-    });
-  };
-
-  const handleSaveInterceptorFilter = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await onUpdateInterceptorConfig({
-      enabled: interceptorConfig.enabled,
-      urlPattern: urlPatternDraft,
-      methods: methodsDraft,
-    });
-    onNotify('Saved Request Interceptor rules.');
-  };
-
-  const toggleDraftMethod = (method: string) => {
-    setMethodsDraft((prev) =>
-      prev.includes(method) ? prev.filter((m) => m !== method) : [...prev, method],
-    );
-  };
-
-  const handleResolveActive = async (action: 'forward' | 'drop' | 'mock') => {
-    if (!activeIntercept) return;
-    setResolvingId(activeIntercept.requestId);
+  const handleQuickToggleInterceptor = async () => {
     try {
-      if (action === 'drop') {
-        await onResolveIntercept(activeIntercept.requestId, { action: 'drop' });
-        onNotify(`Dropped ${activeIntercept.method} ${activeIntercept.url}`);
-      } else if (action === 'mock') {
-        await onResolveIntercept(activeIntercept.requestId, {
-          action: 'mock',
-          mockStatus: Number(mockStatus) || 200,
-          mockHeaders: { 'Content-Type': 'application/json' },
-          mockBody,
-        });
-        onNotify(`Fulfilled ${activeIntercept.url} with mock ${mockStatus || 200} response.`);
-      } else {
-        await onResolveIntercept(activeIntercept.requestId, {
-          action: 'forward',
-          method: editMethod,
-          url: editUrl,
-          headers: parseHeadersTextToMap(editHeadersText),
-          postData: editBody,
-        });
-        onNotify(`Forwarded ${editMethod} ${editUrl}`);
-      }
-    } finally {
-      setResolvingId(null);
+      await onUpdateInterceptorConfig({
+        ...interceptorConfig,
+        enabled: !interceptorConfig.enabled,
+      });
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Failed to update Request Interceptor.');
     }
   };
 
@@ -429,7 +357,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           <button
             type="button"
             aria-pressed={interceptorConfig.enabled}
-            onClick={() => void handleToggleInterceptor()}
+            onClick={() => void handleQuickToggleInterceptor()}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 border font-mono text-[11px] uppercase whitespace-nowrap transition-colors ${
               interceptorConfig.enabled
                 ? 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--ink)] font-bold'
@@ -862,299 +790,19 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
       {/* SubTab 2: Live Request Interceptor */}
       {subTab === 'interceptor' && (
-        <div className="divide-y divide-[var(--border)]">
-          {/* Interceptor Rule Controls */}
-          <form
-            onSubmit={handleSaveInterceptorFilter}
-            className="p-3 bg-[var(--surface-deep)] flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handleToggleInterceptor()}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 border font-mono text-[11px] font-bold uppercase whitespace-nowrap transition-colors ${
-                  interceptorConfig.enabled
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--accent)]'
-                }`}
-              >
-                <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{interceptorConfig.enabled ? 'Disable Interceptor' : 'Enable Interceptor'}</span>
-              </button>
-
-              <div className="flex items-center gap-1.5">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--ink-muted)]" aria-hidden="true" />
-                <input
-                  type="text"
-                  aria-label="Interceptor URL filter pattern"
-                  value={urlPatternDraft}
-                  onChange={(e) => setUrlPatternDraft(e.target.value)}
-                  placeholder="Optional URL filter (e.g. /api/sandbox/*)"
-                  className="w-60 border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-
-              <div className="flex items-center gap-1" role="group" aria-label="Intercepted HTTP methods">
-                {INTERCEPT_METHODS.map((m) => {
-                  const active = methodsDraft.includes(m);
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleDraftMethod(m)}
-                      className={`px-2 py-1 border font-mono text-[10px] uppercase transition-colors ${
-                        active
-                          ? 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--ink)] font-bold'
-                          : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="submit"
-                className="px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[11px] text-[var(--ink)] uppercase whitespace-nowrap"
-              >
-                Apply Filter
-              </button>
-            </div>
-
-            <button
-              type="button"
-              disabled={pendingIntercepts.length === 0}
-              onClick={() => void onForwardAllIntercepts()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)] disabled:opacity-40 font-mono text-[11px] text-[var(--ink)] uppercase whitespace-nowrap"
-            >
-              <FastForward className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="tabular-nums">Forward All ({pendingIntercepts.length})</span>
-            </button>
-          </form>
-
-          {/* Paused Queue & Request Editor */}
-          {pendingIntercepts.length === 0 || !activeIntercept ? (
-            <div className="p-8 text-center font-mono text-xs text-[var(--ink-muted)] space-y-1.5">
-              <div className="font-bold text-[var(--ink)]">
-                {interceptorConfig.enabled
-                  ? 'Request Interceptor is armed — waiting for matching browser requests'
-                  : 'Request Interceptor is disabled by default (pass-through mode)'}
-              </div>
-              <div>
-                {interceptorConfig.enabled
-                  ? 'Trigger an action or navigate inside the Chromium viewport to pause, inspect, edit, mock, or drop outbound requests.'
-                  : 'Click "Enable Interceptor" above to pause matching browser requests before they reach the network.'}
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border)]">
-              <div className="lg:col-span-4 max-h-80 overflow-auto divide-y divide-[var(--border)]">
-                {pendingIntercepts.map((item) => {
-                  const selected = item.requestId === activeIntercept.requestId;
-                  return (
-                    <button
-                      key={item.requestId}
-                      type="button"
-                      onClick={() => setSelectedInterceptId(item.requestId)}
-                      className={`w-full text-left p-3 font-mono text-[11px] transition-colors ${
-                        selected ? 'bg-[var(--accent-dim)]' : 'hover:bg-[var(--surface-deep)]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-bold text-[var(--accent)]">{item.method}</span>
-                        <span className="text-[10px] text-[var(--ink-faint)] tabular-nums">
-                          {item.resourceType} · {new Date(item.timestamp).toLocaleTimeString()}
-                        </span>
-                      </div>
-                      <div className="text-[var(--ink)] truncate" title={item.url}>
-                        {item.url}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="lg:col-span-8 p-3 space-y-3 bg-[var(--surface-deep)] text-xs font-mono">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[11px] text-[var(--ink-muted)]">
-                    Paused Request · {activeIntercept.resourceType} · Tab {activeIntercept.tabId}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyCurl(
-                          buildCurlBashCommand({
-                            method: editMethod,
-                            url: editUrl,
-                            headers: parseHeadersTextToMap(editHeadersText),
-                            body: editBody,
-                          }),
-                          `int-${activeIntercept.requestId}`,
-                        )
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)] text-[11px] uppercase"
-                    >
-                      {copiedId === `int-${activeIntercept.requestId}` ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
-                          <span>Copied cURL</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" aria-hidden="true" />
-                          <span>Copy cURL (bash)</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setMockMode((v) => !v)}
-                      aria-pressed={mockMode}
-                      className={`px-2.5 py-1 border text-[11px] uppercase ${
-                        mockMode
-                          ? 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--ink)] font-bold'
-                          : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {mockMode ? 'Mock Mode: On' : 'Mock Response'}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={resolvingId === activeIntercept.requestId}
-                      onClick={() => void handleResolveActive('drop')}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-red-500/40 bg-red-500/10 text-red-500 hover:bg-red-500/20 text-[11px] font-bold uppercase"
-                    >
-                      <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Drop</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={resolvingId === activeIntercept.requestId}
-                      onClick={() => void handleResolveActive(mockMode ? 'mock' : 'forward')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-[11px] font-bold uppercase"
-                    >
-                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>{mockMode ? 'Send Mock Response' : 'Forward Request'}</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <div className="sm:col-span-3">
-                    <label
-                      htmlFor="int-method"
-                      className="block text-[10px] uppercase text-[var(--ink-muted)] mb-1"
-                    >
-                      Method
-                    </label>
-                    <select
-                      id="int-method"
-                      value={editMethod}
-                      onChange={(e) => setEditMethod(e.target.value)}
-                      className="w-full border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1.5 text-[11px] text-[var(--ink)] rounded-none"
-                    >
-                      {['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-9">
-                    <label
-                      htmlFor="int-url"
-                      className="block text-[10px] uppercase text-[var(--ink-muted)] mb-1"
-                    >
-                      Target URL
-                    </label>
-                    <input
-                      id="int-url"
-                      type="text"
-                      value={editUrl}
-                      onChange={(e) => setEditUrl(e.target.value)}
-                      className="w-full border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-                    />
-                  </div>
-                </div>
-
-                {mockMode ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1 border-t border-[var(--border)]">
-                    <div className="sm:col-span-3">
-                      <label
-                        htmlFor="int-mock-status"
-                        className="block text-[10px] uppercase text-[var(--ink-muted)] mb-1"
-                      >
-                        Mock Status
-                      </label>
-                      <input
-                        id="int-mock-status"
-                        type="number"
-                        value={mockStatus}
-                        onChange={(e) => setMockStatus(e.target.value)}
-                        className="w-full border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-[11px] text-[var(--ink)] tabular-nums"
-                      />
-                    </div>
-                    <div className="sm:col-span-9">
-                      <label
-                        htmlFor="int-mock-body"
-                        className="block text-[10px] uppercase text-[var(--ink-muted)] mb-1"
-                      >
-                        Mock Response Body (JSON / Text)
-                      </label>
-                      <textarea
-                        id="int-mock-body"
-                        rows={3}
-                        value={mockBody}
-                        onChange={(e) => setMockBody(e.target.value)}
-                        className="w-full border border-[var(--border-strong)] bg-[var(--surface)] p-2 text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                    <div>
-                      <label
-                        htmlFor="int-headers"
-                        className="block text-[10px] uppercase text-[var(--ink-muted)] mb-1"
-                      >
-                        Request Headers (Name: Value)
-                      </label>
-                      <textarea
-                        id="int-headers"
-                        rows={4}
-                        value={editHeadersText}
-                        onChange={(e) => setEditHeadersText(e.target.value)}
-                        className="w-full border border-[var(--border-strong)] bg-[var(--surface)] p-2 text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="int-body"
-                        className="block text-[10px] uppercase text-[var(--ink-muted)] mb-1"
-                      >
-                        Request Body
-                      </label>
-                      <textarea
-                        id="int-body"
-                        rows={4}
-                        value={editBody}
-                        onChange={(e) => setEditBody(e.target.value)}
-                        placeholder="No request body"
-                        className="w-full border border-[var(--border-strong)] bg-[var(--surface)] p-2 text-[11px] text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        <Suspense fallback={<div className="p-4 font-mono text-[11px] text-[var(--ink-muted)]">Loading Request Interceptor…</div>}>
+          <RequestInterceptorPanel
+            config={interceptorConfig}
+            pendingIntercepts={pendingIntercepts}
+            copiedId={copiedId}
+            onUpdateConfig={onUpdateInterceptorConfig}
+            onResolveIntercept={onResolveIntercept}
+            onForwardAll={onForwardAllIntercepts}
+            onDropAll={onDropAllIntercepts}
+            onCopyCurl={handleCopyCurl}
+            onNotify={onNotify}
+          />
+        </Suspense>
       )}
 
       {/* SubTab 3: GraphQL Operations */}

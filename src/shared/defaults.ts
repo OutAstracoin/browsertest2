@@ -1,3 +1,4 @@
+import { sanitizeCertificatePins } from './tls';
 import type {
   AutomationSuite,
   BrowserProfile,
@@ -577,11 +578,17 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
   const fallbackProfiles = createDefaultProfiles();
   const normalizedProfiles =
     Array.isArray(ws.profiles) && ws.profiles.length > 0
-      ? ws.profiles.map((p) => ({
-          ...p,
-          throttling: p.throttling || createDefaultThrottling(),
-          tlsFingerprint: p.tlsFingerprint || createDefaultTlsFingerprint(),
-        }))
+      ? ws.profiles.map((p) => {
+          const baseTls = p.tlsFingerprint || createDefaultTlsFingerprint();
+          return {
+            ...p,
+            throttling: p.throttling || createDefaultThrottling(),
+            tlsFingerprint: {
+              ...baseTls,
+              certificatePins: sanitizeCertificatePins(baseTls.certificatePins),
+            },
+          };
+        })
       : fallbackProfiles;
 
   const activeProfileId = normalizedProfiles.some((p) => p.id === ws.activeProfileId)

@@ -11,7 +11,8 @@ import {
 } from '../src/shared/mockRules';
 import { injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
 import { applyPluginNetworkRules, buildProfileExtraHeaders, validateUpstreamProxy } from '../src/shared/rules';
-import { buildNodeTlsOptions } from '../src/shared/tls';
+import { buildNodeTlsOptions, getActiveCertificatePins } from '../src/shared/tls';
+import { createPinnedCheckServerIdentity } from './tlsPinning';
 import type {
   BrowserProfile,
   MockRule,
@@ -295,19 +296,35 @@ export class MiddlemanProxyServer extends EventEmitter {
 
       const safeLoggedHeaders = redactAuthorizationHeaders(forwardHeaders);
       const tlsOpts = isHttpsTarget ? buildNodeTlsOptions(profile.tlsFingerprint) : null;
-      const customHttpsAgent =
-        isHttpsTarget && tlsOpts && (tlsOpts.ciphers || tlsOpts.minVersion)
-          ? new https.Agent({
-              keepAlive: false,
-              rejectUnauthorized: true,
-              minVersion: tlsOpts.minVersion,
-              maxVersion: tlsOpts.maxVersion,
-              ciphers: tlsOpts.ciphers,
-              ecdhCurve: tlsOpts.ecdhCurve,
-              sigalgs: tlsOpts.sigalgs,
-              ALPNProtocols: tlsOpts.ALPNProtocols,
-            })
-          : undefined;
+      const activePins = isHttpsTarget ? getActiveCertificatePins(profile.tlsFingerprint) : [];
+      const pinTags: string[] = [];
+      const needsCustomHttpsAgent =
+        isHttpsTarget && Boolean((tlsOpts && (tlsOpts.ciphers || tlsOpts.minVersion)) || activePins.length > 0);
+      const customHttpsAgent = needsCustomHttpsAgent
+        ? new https.Agent({
+            keepAlive: false,
+            rejectUnauthorized: true,
+            minVersion: tlsOpts?.minVersion,
+            maxVersion: tlsOpts?.maxVersion,
+            ciphers: tlsOpts?.ciphers,
+            ecdhCurve: tlsOpts?.ecdhCurve,
+            sigalgs: tlsOpts?.sigalgs,
+            ALPNProtocols: tlsOpts?.ALPNProtocols,
+            ...(activePins.length > 0
+              ? {
+                  checkServerIdentity: createPinnedCheckServerIdentity(activePins, (evaluation) => {
+                    if (evaluation.status === 'matched') {
+                      pinTags.push(`TLS-Pin:Matched(${evaluation.hostPattern})`);
+                    } else if (evaluation.status === 'mismatch-report-only') {
+                      pinTags.push(`TLS-Pin:ReportMismatch(${evaluation.hostPattern})`);
+                    } else if (evaluation.status === 'mismatch-enforced') {
+                      pinTags.push(`TLS-Pin:Blocked(${evaluation.hostPattern})`);
+                    }
+                  }),
+                }
+              : {}),
+          })
+        : undefined;
 
       const cleanupAgent = () => {
         if (customHttpsAgent) {
@@ -386,7 +403,7 @@ export class MiddlemanProxyServer extends EventEmitter {
               responseHeaders: respHeaders,
               requestBody: reqBodySnippet,
               responseBodySnippet: snippet,
-              pluginTags: ruleOutcome.tags,
+              pluginTags: [...ruleOutcome.tags, ...pinTags],
             } satisfies NetworkLogEntry);
           });
         },
@@ -422,7 +439,7 @@ export class MiddlemanProxyServer extends EventEmitter {
           requestHeaders: safeLoggedHeaders,
           responseHeaders: {},
           responseBodySnippet: err.message,
-          pluginTags: ruleOutcome.tags,
+          pluginTags: [...ruleOutcome.tags, ...pinTags],
         } satisfies NetworkLogEntry);
       });
 

@@ -4,34 +4,35 @@ import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
 import { promisify } from 'node:util';
-import { buildNodeTlsOptions, computeTlsFingerprintSummary } from '../src/shared/tls';
-import type { TlsFingerprintConfig } from '../src/shared/types';
+import {
+  buildNodeTlsOptions,
+  computeTlsFingerprintSummary,
+  getActiveCertificatePins,
+} from '../src/shared/tls';
+import type {
+  CertificatePinEvaluation,
+  TlsFingerprintConfig,
+  TlsProbeResult,
+} from '../src/shared/types';
+import {
+  createPinnedCheckServerIdentity,
+  type PeerCertificateFingerprints,
+} from './tlsPinning';
+
+export type { TlsProbeResult };
 
 const execFileAsync = promisify(execFile);
-
-export interface TlsProbeResult {
-  ok: boolean;
-  preset: TlsFingerprintConfig['preset'];
-  enabled: boolean;
-  negotiatedProtocol: string | null;
-  negotiatedCipher: string | null;
-  standardCipherName: string | null;
-  alpnProtocol: string | false | null;
-  ephemeralKeyInfo: string | null;
-  authorized: boolean;
-  ja3String: string;
-  ja3Hash: string;
-  ja4String: string;
-  testedAt: string;
-  error?: string;
-}
 
 export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): Promise<TlsProbeResult> {
   const summary = computeTlsFingerprintSummary(config);
   const clientOpts = buildNodeTlsOptions(config);
+  const activePins = getActiveCertificatePins(config);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prismqa-tls-'));
 
   let server: tls.Server | null = null;
+  let lastPinEvaluation: CertificatePinEvaluation | null = null;
+  let lastPeerInfo: PeerCertificateFingerprints | null = null;
+
   try {
     const keyPath = path.join(tmpDir, 'key.pem');
     const certPath = path.join(tmpDir, 'cert.pem');
@@ -78,6 +79,11 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
       throw new Error('Failed to bind local TLS probe server');
     }
 
+    const checkServerIdentity = createPinnedCheckServerIdentity(activePins, (evaluation, peer) => {
+      lastPinEvaluation = evaluation;
+      lastPeerInfo = peer;
+    });
+
     const handshake = await new Promise<{
       protocol: string | null;
       cipherName: string | null;
@@ -93,6 +99,7 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
           servername: 'localhost',
           ca: [cert],
           rejectUnauthorized: true,
+          checkServerIdentity,
           minVersion: clientOpts.minVersion,
           maxVersion: clientOpts.maxVersion,
           ciphers: clientOpts.ciphers,
@@ -124,6 +131,7 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
       });
     });
 
+    const peerSnapshot = lastPeerInfo as PeerCertificateFingerprints | null;
     return {
       ok: true,
       preset: config.preset,
@@ -137,9 +145,14 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
       ja3String: summary.ja3String,
       ja3Hash: summary.ja3Hash,
       ja4String: summary.ja4String,
+      peerCertSha256: peerSnapshot?.certSha256Hex || null,
+      peerSpkiSha256: peerSnapshot?.spkiSha256Base64 || null,
+      peerSubject: peerSnapshot?.subject || null,
+      pinEvaluation: lastPinEvaluation,
       testedAt: new Date().toISOString(),
     };
   } catch (err) {
+    const peerSnapshot = lastPeerInfo as PeerCertificateFingerprints | null;
     return {
       ok: false,
       preset: config.preset,
@@ -153,6 +166,10 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
       ja3String: summary.ja3String,
       ja3Hash: summary.ja3Hash,
       ja4String: summary.ja4String,
+      peerCertSha256: peerSnapshot?.certSha256Hex || null,
+      peerSpkiSha256: peerSnapshot?.spkiSha256Base64 || null,
+      peerSubject: peerSnapshot?.subject || null,
+      pinEvaluation: lastPinEvaluation,
       testedAt: new Date().toISOString(),
       error: err instanceof Error ? err.message : 'TLS probe failed',
     };
@@ -163,3 +180,4 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
+

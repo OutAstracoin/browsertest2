@@ -223,18 +223,19 @@ export function registerSandboxRoutes(app: Express): void {
     }
 
     const now = Date.now();
-    while (rateTimestamps.length > 0 && now - rateTimestamps[0] > windowMs) {
+    while (rateTimestamps.length > 0 && rateTimestamps[0] !== undefined && now - rateTimestamps[0] > windowMs) {
       rateTimestamps.shift();
     }
 
     const jitterMs = 4 + Math.floor(Math.random() * 14);
     setTimeout(() => {
       const checkNow = Date.now();
-      while (rateTimestamps.length > 0 && checkNow - rateTimestamps[0] > windowMs) {
+      while (rateTimestamps.length > 0 && rateTimestamps[0] !== undefined && checkNow - rateTimestamps[0] > windowMs) {
         rateTimestamps.shift();
       }
       if (rateTimestamps.length >= maxPerWindow) {
-        const retrySec = Math.max(1, Math.ceil((rateTimestamps[0] + windowMs - checkNow) / 1000));
+        const oldest = rateTimestamps[0] ?? checkNow;
+        const retrySec = Math.max(1, Math.ceil((oldest + windowMs - checkNow) / 1000));
         res.setHeader('Retry-After', String(retrySec));
         res.setHeader('X-RateLimit-Limit', String(maxPerWindow));
         res.setHeader('X-RateLimit-Remaining', '0');

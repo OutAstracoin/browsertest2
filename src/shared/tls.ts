@@ -1,4 +1,325 @@
-import type { TlsFingerprintConfig, TlsPresetId } from './types';
+import type {
+  CertificatePinEvaluation,
+  CertificatePinMode,
+  CertificatePinRule,
+  CertificatePinType,
+  TlsFingerprintConfig,
+  TlsPresetId,
+} from './types';
+
+export type TlsCipherStrength = 'recommended' | 'compatible' | 'legacy';
+
+export interface TlsCipherSuiteInfo {
+  name: string;
+  ianaName: string;
+  code: number;
+  hexCode: string;
+  protocol: 'TLSv1.3' | 'TLSv1.2';
+  keyExchange: string;
+  encryption: string;
+  strength: TlsCipherStrength;
+  aead: boolean;
+}
+
+export const TLS_CIPHER_CATALOG: TlsCipherSuiteInfo[] = [
+  // TLS 1.3 AEAD Suites
+  {
+    name: 'TLS_AES_128_GCM_SHA256',
+    ianaName: 'TLS_AES_128_GCM_SHA256',
+    code: 4865,
+    hexCode: '0x1301',
+    protocol: 'TLSv1.3',
+    keyExchange: 'TLS 1.3 Ephemeral',
+    encryption: 'AES-128-GCM',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'TLS_AES_256_GCM_SHA384',
+    ianaName: 'TLS_AES_256_GCM_SHA384',
+    code: 4866,
+    hexCode: '0x1302',
+    protocol: 'TLSv1.3',
+    keyExchange: 'TLS 1.3 Ephemeral',
+    encryption: 'AES-256-GCM',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'TLS_CHACHA20_POLY1305_SHA256',
+    ianaName: 'TLS_CHACHA20_POLY1305_SHA256',
+    code: 4867,
+    hexCode: '0x1303',
+    protocol: 'TLSv1.3',
+    keyExchange: 'TLS 1.3 Ephemeral',
+    encryption: 'ChaCha20-Poly1305',
+    strength: 'recommended',
+    aead: true,
+  },
+  // TLS 1.2 Modern ECDHE AEAD Suites
+  {
+    name: 'ECDHE-ECDSA-AES128-GCM-SHA256',
+    ianaName: 'TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256',
+    code: 49195,
+    hexCode: '0xc02b',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-ECDSA',
+    encryption: 'AES-128-GCM',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'ECDHE-RSA-AES128-GCM-SHA256',
+    ianaName: 'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256',
+    code: 49199,
+    hexCode: '0xc02f',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'AES-128-GCM',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'ECDHE-ECDSA-AES256-GCM-SHA384',
+    ianaName: 'TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384',
+    code: 49196,
+    hexCode: '0xc02c',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-ECDSA',
+    encryption: 'AES-256-GCM',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'ECDHE-RSA-AES256-GCM-SHA384',
+    ianaName: 'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384',
+    code: 49200,
+    hexCode: '0xc030',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'AES-256-GCM',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'ECDHE-ECDSA-CHACHA20-POLY1305',
+    ianaName: 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256',
+    code: 52393,
+    hexCode: '0xcca9',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-ECDSA',
+    encryption: 'ChaCha20-Poly1305',
+    strength: 'recommended',
+    aead: true,
+  },
+  {
+    name: 'ECDHE-RSA-CHACHA20-POLY1305',
+    ianaName: 'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256',
+    code: 52392,
+    hexCode: '0xcca8',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'ChaCha20-Poly1305',
+    strength: 'recommended',
+    aead: true,
+  },
+  // TLS 1.2 Compatible Suites
+  {
+    name: 'DHE-RSA-AES128-GCM-SHA256',
+    ianaName: 'TLS_DHE_RSA_WITH_AES_128_GCM_SHA256',
+    code: 158,
+    hexCode: '0x009e',
+    protocol: 'TLSv1.2',
+    keyExchange: 'DHE-RSA',
+    encryption: 'AES-128-GCM',
+    strength: 'compatible',
+    aead: true,
+  },
+  {
+    name: 'DHE-RSA-AES256-GCM-SHA384',
+    ianaName: 'TLS_DHE_RSA_WITH_AES_256_GCM_SHA384',
+    code: 159,
+    hexCode: '0x009f',
+    protocol: 'TLSv1.2',
+    keyExchange: 'DHE-RSA',
+    encryption: 'AES-256-GCM',
+    strength: 'compatible',
+    aead: true,
+  },
+  {
+    name: 'ECDHE-ECDSA-AES128-SHA256',
+    ianaName: 'TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256',
+    code: 49187,
+    hexCode: '0xc023',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-ECDSA',
+    encryption: 'AES-128-CBC',
+    strength: 'compatible',
+    aead: false,
+  },
+  {
+    name: 'ECDHE-RSA-AES128-SHA256',
+    ianaName: 'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256',
+    code: 49191,
+    hexCode: '0xc027',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'AES-128-CBC',
+    strength: 'compatible',
+    aead: false,
+  },
+  {
+    name: 'ECDHE-ECDSA-AES256-SHA384',
+    ianaName: 'TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384',
+    code: 49188,
+    hexCode: '0xc024',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-ECDSA',
+    encryption: 'AES-256-CBC',
+    strength: 'compatible',
+    aead: false,
+  },
+  {
+    name: 'ECDHE-RSA-AES256-SHA384',
+    ianaName: 'TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384',
+    code: 49192,
+    hexCode: '0xc028',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'AES-256-CBC',
+    strength: 'compatible',
+    aead: false,
+  },
+  // TLS 1.2 Legacy Suites (for compatibility / downgrade testing only)
+  {
+    name: 'ECDHE-RSA-AES128-SHA',
+    ianaName: 'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA',
+    code: 49171,
+    hexCode: '0xc013',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'AES-128-CBC (SHA-1)',
+    strength: 'legacy',
+    aead: false,
+  },
+  {
+    name: 'ECDHE-RSA-AES256-SHA',
+    ianaName: 'TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA',
+    code: 49172,
+    hexCode: '0xc014',
+    protocol: 'TLSv1.2',
+    keyExchange: 'ECDHE-RSA',
+    encryption: 'AES-256-CBC (SHA-1)',
+    strength: 'legacy',
+    aead: false,
+  },
+  {
+    name: 'AES128-GCM-SHA256',
+    ianaName: 'TLS_RSA_WITH_AES_128_GCM_SHA256',
+    code: 156,
+    hexCode: '0x009c',
+    protocol: 'TLSv1.2',
+    keyExchange: 'RSA (No PFS)',
+    encryption: 'AES-128-GCM',
+    strength: 'legacy',
+    aead: true,
+  },
+  {
+    name: 'AES256-GCM-SHA384',
+    ianaName: 'TLS_RSA_WITH_AES_256_GCM_SHA384',
+    code: 157,
+    hexCode: '0x009d',
+    protocol: 'TLSv1.2',
+    keyExchange: 'RSA (No PFS)',
+    encryption: 'AES-256-GCM',
+    strength: 'legacy',
+    aead: true,
+  },
+];
+
+export const TLS_CIPHER_BY_NAME: Record<string, TlsCipherSuiteInfo> = Object.fromEntries(
+  TLS_CIPHER_CATALOG.map((suite) => [suite.name, suite]),
+);
+
+export function parseCipherList(ciphers: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of (ciphers || '').split(':')) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result;
+}
+
+export function serializeCipherList(list: string[]): string {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of list) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      result.push(trimmed);
+    }
+  }
+  return result.join(':');
+}
+
+export function toggleCipherInList(ciphers: string, cipherName: string): string {
+  const list = parseCipherList(ciphers);
+  const idx = list.indexOf(cipherName);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+  } else {
+    list.push(cipherName);
+  }
+  return serializeCipherList(list);
+}
+
+export function moveCipherInList(ciphers: string, cipherName: string, direction: 'up' | 'down'): string {
+  const list = parseCipherList(ciphers);
+  const idx = list.indexOf(cipherName);
+  if (idx < 0) return serializeCipherList(list);
+  const target = direction === 'up' ? idx - 1 : idx + 1;
+  if (target < 0 || target >= list.length) return serializeCipherList(list);
+  const copy = [...list];
+  [copy[idx], copy[target]] = [copy[target], copy[idx]];
+  return serializeCipherList(copy);
+}
+
+export function getQuickCipherSelection(mode: 'tls13-only' | 'modern-aead' | 'tls12-aead'): {
+  ciphers: string;
+  minVersion: 'TLSv1.2' | 'TLSv1.3';
+  maxVersion: 'TLSv1.2' | 'TLSv1.3';
+} {
+  if (mode === 'tls13-only') {
+    return {
+      ciphers: TLS_CIPHER_CATALOG.filter((c) => c.protocol === 'TLSv1.3')
+        .map((c) => c.name)
+        .join(':'),
+      minVersion: 'TLSv1.3',
+      maxVersion: 'TLSv1.3',
+    };
+  }
+  if (mode === 'tls12-aead') {
+    return {
+      ciphers: TLS_CIPHER_CATALOG.filter((c) => c.protocol === 'TLSv1.2' && c.strength === 'recommended')
+        .map((c) => c.name)
+        .join(':'),
+      minVersion: 'TLSv1.2',
+      maxVersion: 'TLSv1.2',
+    };
+  }
+  return {
+    ciphers: TLS_CIPHER_CATALOG.filter((c) => c.strength === 'recommended')
+      .map((c) => c.name)
+      .join(':'),
+    minVersion: 'TLSv1.2',
+    maxVersion: 'TLSv1.3',
+  };
+}
 
 export interface TlsPresetDefinition {
   id: TlsPresetId;
@@ -71,21 +392,9 @@ export const TLS_FINGERPRINT_PRESETS: TlsPresetDefinition[] = [
 ];
 
 // Standard IANA TLS cipher decimal codes (used for JA3) and hex codes (used for JA4)
-const CIPHER_CODE_MAP: Record<string, number> = {
-  TLS_AES_128_GCM_SHA256: 4865,                 // 0x1301
-  TLS_AES_256_GCM_SHA384: 4866,                 // 0x1302
-  TLS_CHACHA20_POLY1305_SHA256: 4867,           // 0x1303
-  'ECDHE-ECDSA-AES128-GCM-SHA256': 49195,       // 0xc02b
-  'ECDHE-RSA-AES128-GCM-SHA256': 49199,         // 0xc02f
-  'ECDHE-ECDSA-AES256-GCM-SHA384': 49196,       // 0xc02c
-  'ECDHE-RSA-AES256-GCM-SHA384': 49200,         // 0xc030
-  'ECDHE-ECDSA-CHACHA20-POLY1305': 52393,       // 0xcca9
-  'ECDHE-RSA-CHACHA20-POLY1305': 52392,         // 0xcca8
-  'ECDHE-RSA-AES128-SHA': 49171,                // 0xc013
-  'ECDHE-RSA-AES256-SHA': 49172,                // 0xc014
-  'AES128-GCM-SHA256': 156,                     // 0x009c
-  'AES256-GCM-SHA384': 157,                     // 0x009d
-};
+const CIPHER_CODE_MAP: Record<string, number> = Object.fromEntries(
+  TLS_CIPHER_CATALOG.map((suite) => [suite.name, suite.code]),
+);
 
 const CURVE_CODE_MAP: Record<string, number> = {
   X25519: 29,
@@ -330,3 +639,308 @@ export function buildNodeTlsOptions(config?: TlsFingerprintConfig): {
       : {}),
   };
 }
+
+// ============================================================================
+// Certificate Pinning Validation, Matching & Evaluation (Pure / Browser+Node)
+// ============================================================================
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const SHA256_BASE64_RE = /^[A-Za-z0-9+/]{43}=$/;
+const SHA256_HEX_RE = /^[0-9a-fA-F]{64}$/;
+
+function hex64ToBase64(hex64: string): string {
+  const bytes = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    bytes[i] = parseInt(hex64.slice(i * 2, i * 2 + 2), 16);
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64_CHARS[(triplet >>> 18) & 0x3f];
+    out += BASE64_CHARS[(triplet >>> 12) & 0x3f];
+    out += i + 1 < bytes.length ? BASE64_CHARS[(triplet >>> 6) & 0x3f] : '=';
+    out += i + 2 < bytes.length ? BASE64_CHARS[triplet & 0x3f] : '=';
+  }
+  return out;
+}
+
+function base64ToHex64(b64: string): string | null {
+  if (!SHA256_BASE64_RE.test(b64)) return null;
+  const bytes = new Uint8Array(32);
+  let byteIdx = 0;
+  for (let i = 0; i < 44; i += 4) {
+    const c0 = BASE64_CHARS.indexOf(b64[i]);
+    const c1 = BASE64_CHARS.indexOf(b64[i + 1]);
+    const c2 = b64[i + 2] === '=' ? 0 : BASE64_CHARS.indexOf(b64[i + 2]);
+    const c3 = b64[i + 3] === '=' ? 0 : BASE64_CHARS.indexOf(b64[i + 3]);
+    if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) return null;
+    const triplet = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+    if (byteIdx < 32) bytes[byteIdx++] = (triplet >>> 16) & 0xff;
+    if (byteIdx < 32) bytes[byteIdx++] = (triplet >>> 8) & 0xff;
+    if (byteIdx < 32) bytes[byteIdx++] = triplet & 0xff;
+  }
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export function formatColonSha256Hex(hex64: string): string {
+  const clean = hex64.replace(/:/g, '').toUpperCase();
+  const pairs: string[] = [];
+  for (let i = 0; i < clean.length; i += 2) {
+    pairs.push(clean.slice(i, i + 2));
+  }
+  return pairs.join(':');
+}
+
+export function validatePinHostPattern(raw: string): { valid: boolean; normalized: string; error?: string } {
+  const trimmed = (raw || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!trimmed) {
+    return { valid: false, normalized: '', error: 'Host pattern is required (e.g., api.example.com or *.example.com).' };
+  }
+  if (trimmed.length > 253 || /[\s/:?@#]/.test(trimmed)) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Host pattern must be a bare hostname without scheme, port, or path (e.g., localhost or *.example.com).',
+    };
+  }
+  if (trimmed.startsWith('*.')) {
+    const suffix = trimmed.slice(2);
+    const labels = suffix.split('.');
+    if (labels.length < 2 || !labels.every((l) => DNS_LABEL_RE.test(l))) {
+      return {
+        valid: false,
+        normalized: '',
+        error: 'Wildcard host must specify at least two DNS labels (e.g., *.example.com).',
+      };
+    }
+    return { valid: true, normalized: `*.${suffix}` };
+  }
+  if (trimmed.includes('*')) {
+    return {
+      valid: false,
+      normalized: '',
+      error: 'Wildcards are only supported as a leading label (e.g., *.example.com).',
+    };
+  }
+  const labels = trimmed.split('.');
+  if (!labels.every((l) => DNS_LABEL_RE.test(l))) {
+    return { valid: false, normalized: '', error: 'Invalid hostname syntax.' };
+  }
+  return { valid: true, normalized: trimmed };
+}
+
+export function normalizePinHash(
+  raw: string,
+  pinType: CertificatePinType,
+): { valid: boolean; normalized: string; error?: string } {
+  let cleaned = (raw || '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!cleaned) {
+    return { valid: false, normalized: '', error: 'Pin hash cannot be empty.' };
+  }
+
+  if (pinType === 'spki-sha256') {
+    cleaned = cleaned.replace(/^pin-sha256=/i, '').replace(/^sha256\//i, '').replace(/^["']|["']$/g, '').trim();
+    if (SHA256_BASE64_RE.test(cleaned)) {
+      return { valid: true, normalized: `sha256/${cleaned}` };
+    }
+    const hexCandidate = cleaned.replace(/^sha256:/i, '').replace(/:/g, '');
+    if (SHA256_HEX_RE.test(hexCandidate)) {
+      return { valid: true, normalized: `sha256/${hex64ToBase64(hexCandidate)}` };
+    }
+    return {
+      valid: false,
+      normalized: '',
+      error: 'SPKI SHA-256 pin must be a 44-char base64 digest (sha256/...) or 64-char hex SHA-256 digest.',
+    };
+  }
+
+  // cert-sha256
+  cleaned = cleaned.replace(/^sha256[:/]/i, '').trim();
+  const hexOnly = cleaned.replace(/:/g, '');
+  if (SHA256_HEX_RE.test(hexOnly)) {
+    return { valid: true, normalized: formatColonSha256Hex(hexOnly) };
+  }
+  if (SHA256_BASE64_RE.test(cleaned)) {
+    const converted = base64ToHex64(cleaned);
+    if (converted) {
+      return { valid: true, normalized: formatColonSha256Hex(converted) };
+    }
+  }
+  return {
+    valid: false,
+    normalized: '',
+    error: 'Certificate SHA-256 pin must be a 64-char hex digest (with or without colons) or 44-char base64 SHA-256.',
+  };
+}
+
+export function parseAndValidatePinHashes(
+  input: string | string[],
+  pinType: CertificatePinType,
+): { valid: boolean; hashes: string[]; errors: string[] } {
+  const tokens = Array.isArray(input)
+    ? input.flatMap((entry) => String(entry || '').split(/[\n,;]+/))
+    : String(input || '').split(/[\n,;]+/);
+  const trimmedTokens = tokens.map((t) => t.trim()).filter(Boolean);
+  if (trimmedTokens.length === 0) {
+    return { valid: false, hashes: [], errors: ['At least one SHA-256 pin hash is required.'] };
+  }
+  const seen = new Set<string>();
+  const hashes: string[] = [];
+  const errors: string[] = [];
+  for (const token of trimmedTokens) {
+    const res = normalizePinHash(token, pinType);
+    if (!res.valid) {
+      errors.push(`"${token.slice(0, 28)}": ${res.error}`);
+    } else if (!seen.has(res.normalized)) {
+      seen.add(res.normalized);
+      hashes.push(res.normalized);
+    }
+  }
+  return { valid: errors.length === 0 && hashes.length > 0, hashes, errors };
+}
+
+export function matchesPinHost(hostname: string, hostPattern: string): boolean {
+  const host = (hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  const pat = (hostPattern || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!host || !pat) return false;
+  if (pat.startsWith('*.')) {
+    const suffix = pat.slice(2);
+    return host.length > suffix.length + 1 && host.endsWith(`.${suffix}`);
+  }
+  return host === pat;
+}
+
+export function sanitizeCertificatePins(raw: unknown): CertificatePinRule[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CertificatePinRule[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i] as Partial<CertificatePinRule> | null;
+    if (!item || typeof item !== 'object') continue;
+    const hostCheck = validatePinHostPattern(String(item.hostPattern || ''));
+    if (!hostCheck.valid) continue;
+    const pinType: CertificatePinType = item.pinType === 'cert-sha256' ? 'cert-sha256' : 'spki-sha256';
+    const mode: CertificatePinMode = item.mode === 'report-only' ? 'report-only' : 'enforce';
+    const hashCheck = parseAndValidatePinHashes(Array.isArray(item.hashes) ? item.hashes : [], pinType);
+    if (!hashCheck.valid || hashCheck.hashes.length === 0) continue;
+    const id = typeof item.id === 'string' && item.id.trim() && !seenIds.has(item.id.trim())
+      ? item.id.trim()
+      : `pin-${i + 1}`;
+    seenIds.add(id);
+    out.push({
+      id,
+      hostPattern: hostCheck.normalized,
+      pinType,
+      hashes: hashCheck.hashes,
+      mode,
+      enabled: item.enabled !== false,
+      note: typeof item.note === 'string' && item.note.trim() ? item.note.trim().slice(0, 160) : undefined,
+      createdAt: typeof item.createdAt === 'string' && item.createdAt ? item.createdAt : new Date().toISOString(),
+    });
+  }
+  return out;
+}
+
+export function getActiveCertificatePins(config?: TlsFingerprintConfig): CertificatePinRule[] {
+  if (!config || !Array.isArray(config.certificatePins)) return [];
+  return sanitizeCertificatePins(config.certificatePins).filter((rule) => rule.enabled && rule.hashes.length > 0);
+}
+
+export function evaluateCertificatePins(
+  hostname: string,
+  peerFingerprints: { certSha256Hex: string; spkiSha256Base64: string },
+  pins: CertificatePinRule[],
+): CertificatePinEvaluation {
+  const cleanHost = (hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  const matchingRules = sanitizeCertificatePins(pins)
+    .filter((rule) => rule.enabled && matchesPinHost(cleanHost, rule.hostPattern))
+    // Evaluate exact host rules before wildcard rules for clear diagnostics
+    .sort((a, b) => Number(a.hostPattern.startsWith('*.')) - Number(b.hostPattern.startsWith('*.')));
+
+  if (matchingRules.length === 0) {
+    return {
+      hostname: cleanHost,
+      status: 'no-pin',
+      matched: true,
+      enforcedFailure: false,
+      reason: `No active certificate pin configured for ${cleanHost || 'host'}.`,
+    };
+  }
+
+  const peerCertNormalized = normalizePinHash(peerFingerprints.certSha256Hex, 'cert-sha256').normalized;
+  const peerSpkiNormalized = normalizePinHash(peerFingerprints.spkiSha256Base64, 'spki-sha256').normalized;
+
+  let firstReportMismatch: CertificatePinEvaluation | null = null;
+  let firstMatch: CertificatePinEvaluation | null = null;
+
+  for (const rule of matchingRules) {
+    const peerDigest = rule.pinType === 'spki-sha256' ? peerSpkiNormalized : peerCertNormalized;
+    const matchedHash = rule.hashes.find((h) => h === peerDigest);
+    if (matchedHash) {
+      if (!firstMatch) {
+        firstMatch = {
+          hostname: cleanHost,
+          status: 'matched',
+          matched: true,
+          enforcedFailure: false,
+          ruleId: rule.id,
+          hostPattern: rule.hostPattern,
+          pinType: rule.pinType,
+          mode: rule.mode,
+          matchedHash,
+          reason: `Peer certificate matched ${rule.pinType} pin for ${rule.hostPattern}.`,
+        };
+      }
+      continue;
+    }
+
+    if (rule.mode === 'enforce') {
+      return {
+        hostname: cleanHost,
+        status: 'mismatch-enforced',
+        matched: false,
+        enforcedFailure: true,
+        ruleId: rule.id,
+        hostPattern: rule.hostPattern,
+        pinType: rule.pinType,
+        mode: rule.mode,
+        reason: `Certificate pin mismatch (enforced) for ${cleanHost} against rule ${rule.hostPattern} (${rule.pinType}).`,
+      };
+    }
+
+    if (!firstReportMismatch) {
+      firstReportMismatch = {
+        hostname: cleanHost,
+        status: 'mismatch-report-only',
+        matched: false,
+        enforcedFailure: false,
+        ruleId: rule.id,
+        hostPattern: rule.hostPattern,
+        pinType: rule.pinType,
+        mode: rule.mode,
+        reason: `Certificate pin mismatch (report-only) for ${cleanHost} against rule ${rule.hostPattern} (${rule.pinType}).`,
+      };
+    }
+  }
+
+  if (firstReportMismatch) {
+    return firstReportMismatch;
+  }
+
+  return (
+    firstMatch || {
+      hostname: cleanHost,
+      status: 'no-pin',
+      matched: true,
+      enforcedFailure: false,
+      reason: `No active certificate pin configured for ${cleanHost || 'host'}.`,
+    }
+  );
+}
+

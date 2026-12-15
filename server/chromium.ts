@@ -2,8 +2,6 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createDefaultInterceptorConfig } from '../src/shared/defaults';
-import { shouldInterceptRequest } from '../src/shared/interceptor';
 import {
   clampMockDelayMs,
   clampMockStatusCode,
@@ -52,6 +50,7 @@ import {
   MACRO_RECORDER_SCRIPT,
   resolveChromiumExecutable,
 } from './cdpClient';
+import { RequestInterceptorManager, type ResolveInterceptResult } from './interceptorManager';
 
 const MAX_PENDING_CDP_REQUESTS = 500;
 
@@ -85,7 +84,7 @@ export class ChromiumEngine extends EventEmitter {
   private activePlugins: PluginDefinition[];
   private scrapeConfig: ScrapeConfig;
   private scriptMonitorConfig: ScriptMonitorConfig;
-  private interceptorConfig: RequestInterceptorConfig;
+  private readonly interceptor: RequestInterceptorManager;
   private oauthTokens: OAuthTokenEntry[];
   private mockRules: MockRule[];
   private extensions: ChromiumExtension[];
@@ -95,7 +94,6 @@ export class ChromiumEngine extends EventEmitter {
   private challengeResolver: ((resumed: boolean) => void) | null = null;
   private lastFrameBase64: string | null = null;
   private lastCookieMap = new Map<string, string>();
-  private pendingIntercepts = new Map<string, { item: InterceptedRequest; cdp: CdpClient }>();
   private launchQueue: Promise<void> = Promise.resolve();
 
   constructor(options: {
@@ -120,79 +118,32 @@ export class ChromiumEngine extends EventEmitter {
     this.activePlugins = options.initialPlugins;
     this.scrapeConfig = options.initialScrapeConfig;
     this.scriptMonitorConfig = options.initialScriptMonitorConfig;
-    this.interceptorConfig = options.initialInterceptorConfig || createDefaultInterceptorConfig();
+    this.interceptor = new RequestInterceptorManager(options.initialInterceptorConfig);
+    this.interceptor.on('changed', (items: InterceptedRequest[]) => {
+      this.emit('intercepts-changed', items);
+    });
     this.oauthTokens = options.initialOAuthTokens || [];
     this.mockRules = options.initialMockRules || [];
     this.extensions = options.initialExtensions;
   }
 
   public getPendingIntercepts(): InterceptedRequest[] {
-    return Array.from(this.pendingIntercepts.values()).map((entry) => entry.item);
+    return this.interceptor.getPending();
   }
 
-  public async resolveIntercept(requestId: string, resolution: InterceptorResolution): Promise<boolean> {
-    const pending = this.pendingIntercepts.get(requestId);
-    if (!pending) return false;
-
-    this.pendingIntercepts.delete(requestId);
-    this.emit('intercepts-changed', this.getPendingIntercepts());
-
-    try {
-      if (resolution.action === 'drop') {
-        await pending.cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-        return true;
-      }
-
-      if (resolution.action === 'mock') {
-        const headersMap = resolution.mockHeaders || { 'Content-Type': 'application/json' };
-        const responseHeaders = Object.entries(headersMap)
-          .filter(([k]) => k.trim().length > 0)
-          .map(([name, value]) => ({ name, value: String(value) }));
-        const bodyBase64 = Buffer.from(resolution.mockBody || '', 'utf8').toString('base64');
-        await pending.cdp.send('Fetch.fulfillRequest', {
-          requestId,
-          responseCode: Number(resolution.mockStatus) || 200,
-          responseHeaders,
-          body: bodyBase64,
-        });
-        return true;
-      }
-
-      const continueParams: Record<string, unknown> = { requestId };
-      const finalMethod = (resolution.method || pending.item.method || 'GET').toUpperCase();
-      if (resolution.method && finalMethod !== pending.item.method) {
-        continueParams.method = finalMethod;
-      }
-      if (resolution.url && resolution.url !== pending.item.url) {
-        continueParams.url = resolution.url;
-      }
-      if (resolution.headers) {
-        continueParams.headers = Object.entries(resolution.headers)
-          .filter(([k]) => k.trim().length > 0)
-          .map(([name, value]) => ({ name, value: String(value) }));
-      }
-      if (
-        resolution.postData !== undefined &&
-        finalMethod !== 'GET' &&
-        finalMethod !== 'HEAD'
-      ) {
-        continueParams.postData = Buffer.from(resolution.postData, 'utf8').toString('base64');
-      }
-      await pending.cdp.send('Fetch.continueRequest', continueParams);
-      return true;
-    } catch {
-      return false;
-    }
+  public async resolveIntercept(
+    requestId: string,
+    resolution: Partial<InterceptorResolution>,
+  ): Promise<ResolveInterceptResult> {
+    return await this.interceptor.resolve(requestId, resolution);
   }
 
   public async forwardAllIntercepts(): Promise<number> {
-    const ids = Array.from(this.pendingIntercepts.keys());
-    let count = 0;
-    for (const id of ids) {
-      const ok = await this.resolveIntercept(id, { action: 'forward' });
-      if (ok) count++;
-    }
-    return count;
+    return await this.interceptor.forwardAll();
+  }
+
+  public async dropAllIntercepts(): Promise<number> {
+    return await this.interceptor.dropAll();
   }
 
   public setLocalOrigin(origin: string): void {
@@ -403,7 +354,11 @@ export class ChromiumEngine extends EventEmitter {
   public async createTab(rawUrl = '/sandbox/shop'): Promise<BrowserTabInfo> {
     if (!this.proc || !this.debugPort) {
       await this.launch(this.activeProfile, this.activePlugins, rawUrl);
-      return this.getTabs()[0];
+      const firstTab = this.getTabs()[0];
+      if (!firstTab) {
+        throw new Error('Failed to initialize Chromium tab');
+      }
+      return firstTab;
     }
 
     const check = normalizeNavigationUrl(rawUrl, this.localOrigin);
@@ -475,29 +430,28 @@ export class ChromiumEngine extends EventEmitter {
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return this.getTabs();
 
-    for (const [reqId, pending] of Array.from(this.pendingIntercepts.entries())) {
-      if (pending.item.tabId === tabId) {
-        this.pendingIntercepts.delete(reqId);
-      }
-    }
-    this.emit('intercepts-changed', this.getPendingIntercepts());
+    this.interceptor.clearForTab(tabId);
 
     const [removed] = this.tabs.splice(idx, 1);
-    try {
-      removed.cdp.close();
-      if (this.debugPort) {
-        await fetchHttpText(`http://127.0.0.1:${this.debugPort}/json/close/${removed.targetId}`, 'GET');
+    if (removed) {
+      try {
+        removed.cdp.close();
+        if (this.debugPort) {
+          await fetchHttpText(`http://127.0.0.1:${this.debugPort}/json/close/${removed.targetId}`, 'GET');
+        }
+      } catch {
+        // Ignore
       }
-    } catch {
-      // Ignore
     }
 
     if (this.activeTabId === tabId) {
       const next = this.tabs[Math.max(0, idx - 1)] || this.tabs[0];
-      this.activeTabId = next.id;
-      await this.startScreencast();
-      await this.captureSingleFrameFallback();
-      this.emit('navigated', { url: next.url });
+      if (next) {
+        this.activeTabId = next.id;
+        await this.startScreencast();
+        await this.captureSingleFrameFallback();
+        this.emit('navigated', { url: next.url });
+      }
     }
     this.emitTabsChanged();
     return this.getTabs();
@@ -516,10 +470,7 @@ export class ChromiumEngine extends EventEmitter {
       this.challengeResolver(false);
       this.challengeResolver = null;
     }
-    if (this.pendingIntercepts.size > 0) {
-      this.pendingIntercepts.clear();
-      this.emit('intercepts-changed', []);
-    }
+    this.interceptor.clearAll();
     for (const tab of this.tabs) {
       tab.cdp.close();
     }
@@ -992,7 +943,7 @@ export class ChromiumEngine extends EventEmitter {
           return;
         }
 
-        if (this.interceptorConfig.enabled && shouldInterceptRequest(reqUrl, reqMethod, this.interceptorConfig)) {
+        if (this.interceptor.shouldPause(reqUrl, reqMethod, resourceType)) {
           const item: InterceptedRequest = {
             requestId,
             tabId: tab.id,
@@ -1003,8 +954,7 @@ export class ChromiumEngine extends EventEmitter {
             headers: oauthOutcome.headers,
             postData: typeof req?.postData === 'string' ? req.postData : undefined,
           };
-          this.pendingIntercepts.set(requestId, { item, cdp });
-          this.emit('intercepts-changed', this.getPendingIntercepts());
+          await this.interceptor.pauseRequest(item, cdp);
           return;
         }
 
@@ -1194,7 +1144,7 @@ export class ChromiumEngine extends EventEmitter {
     const hasActiveOAuth = this.oauthTokens.some((t) => t.enabled && t.accessToken.trim().length > 0);
     const hasActiveMock = this.mockRules.some((r) => r.enabled && r.urlPattern.trim().length > 0);
     try {
-      if (this.interceptorConfig.enabled || hasActiveOAuth || hasActiveMock) {
+      if (this.interceptor.isEnabled() || hasActiveOAuth || hasActiveMock) {
         await tab.cdp.send('Fetch.enable', {
           patterns: [{ urlPattern: '*', requestStage: 'Request' }],
         });
@@ -1248,11 +1198,7 @@ export class ChromiumEngine extends EventEmitter {
     if (options.scrapeConfig) this.scrapeConfig = options.scrapeConfig;
     if (options.scriptMonitorConfig) this.scriptMonitorConfig = options.scriptMonitorConfig;
     if (options.interceptorConfig) {
-      const wasEnabled = this.interceptorConfig.enabled;
-      this.interceptorConfig = options.interceptorConfig;
-      if (wasEnabled && !options.interceptorConfig.enabled) {
-        await this.forwardAllIntercepts();
-      }
+      await this.interceptor.updateConfig(options.interceptorConfig);
     }
     if (options.oauthTokens) this.oauthTokens = options.oauthTokens;
     if (options.mockRules) this.mockRules = options.mockRules;
@@ -1386,8 +1332,9 @@ export class ChromiumEngine extends EventEmitter {
     const hist = await active.cdp.send<{ currentIndex: number; entries: Array<{ id: number }> }>(
       'Page.getNavigationHistory',
     );
-    if (hist.currentIndex > 0) {
-      await active.cdp.send('Page.navigateToHistoryEntry', { entryId: hist.entries[hist.currentIndex - 1].id });
+    const prevEntry = hist.currentIndex > 0 ? hist.entries[hist.currentIndex - 1] : undefined;
+    if (prevEntry) {
+      await active.cdp.send('Page.navigateToHistoryEntry', { entryId: prevEntry.id });
     }
   }
 
@@ -1397,8 +1344,9 @@ export class ChromiumEngine extends EventEmitter {
     const hist = await active.cdp.send<{ currentIndex: number; entries: Array<{ id: number }> }>(
       'Page.getNavigationHistory',
     );
-    if (hist.currentIndex < hist.entries.length - 1) {
-      await active.cdp.send('Page.navigateToHistoryEntry', { entryId: hist.entries[hist.currentIndex + 1].id });
+    const nextEntry = hist.currentIndex < hist.entries.length - 1 ? hist.entries[hist.currentIndex + 1] : undefined;
+    if (nextEntry) {
+      await active.cdp.send('Page.navigateToHistoryEntry', { entryId: nextEntry.id });
     }
   }
 
