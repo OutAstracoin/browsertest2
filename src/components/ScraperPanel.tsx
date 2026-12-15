@@ -1,9 +1,27 @@
-import React, { useEffect, useState } from 'react';
-import { Download, Plus, RefreshCw, Trash2, Camera } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Archive,
+  Camera,
+  Download,
+  Eye,
+  FileCode2,
+  FolderArchive,
+  Image as ImageIcon,
+  Layers,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ALL_ASSET_CATEGORIES, normalizeScrapeConfig } from '../shared/scrapeAssets';
 import type {
   MessagingRecord,
   ScrapeConfig,
+  ScrapedAssetCategory,
+  ScrapedAssetRecord,
   ScrapedNetworkRecord,
+  ScrapeZipExportOptions,
   StorageChangeRecord,
   UrlFilterRule,
 } from '../shared/types';
@@ -13,6 +31,8 @@ interface ScraperPanelProps {
   scrapedNetwork: ScrapedNetworkRecord[];
   storageChanges: StorageChangeRecord[];
   messagingRecords: MessagingRecord[];
+  scrapedAssets: ScrapedAssetRecord[];
+  scriptEventsCount: number;
   onSaveConfig: (cfg: ScrapeConfig) => Promise<void>;
   onCollectSnapshot: () => Promise<{
     snapshot: {
@@ -26,32 +46,89 @@ interface ScraperPanelProps {
     };
     logFile: { fileName: string; filePath: string; content: string; sizeBytes: number };
   }>;
+  onScrapeAssets: () => Promise<{
+    pageUrl: string;
+    capturedCount: number;
+    skippedCount: number;
+    scrapedAssets: ScrapedAssetRecord[];
+    logFile: { fileName: string; filePath: string; content: string; sizeBytes: number };
+  }>;
+  onDeleteAsset: (id: string) => Promise<void>;
+  onExportZip: (options: ScrapeZipExportOptions) => Promise<void>;
   onFetchLogFile: () => Promise<{ fileName: string; filePath: string; content: string; sizeBytes: number }>;
-  onClearScrapes: (clearFile: boolean) => Promise<void>;
+  onClearScrapes: (
+    clearFile: boolean,
+    target?: 'network' | 'storage' | 'messaging' | 'scripts' | 'assets' | 'all',
+  ) => Promise<void>;
 }
 
-type ScrapeSubTab = 'network' | 'storage' | 'messaging' | 'logfile';
+type ScrapeSubTab = 'assets' | 'network' | 'storage' | 'messaging' | 'logfile';
+
+const CATEGORY_LABELS: Record<ScrapedAssetCategory, string> = {
+  document: 'HTML / Docs',
+  stylesheet: 'CSS',
+  script: 'Scripts',
+  image: 'Images',
+  font: 'Fonts',
+  media: 'Media',
+  data: 'JSON / Data',
+  other: 'Other',
+};
+
+const SOURCE_LABELS: Record<ScrapedAssetRecord['source'], string> = {
+  'cdp-network': 'Live Network',
+  'cdp-resource-tree': 'Resource Tree',
+  'dom-snapshot': 'DOM Snapshot',
+  'dom-inline': 'Inline DOM',
+};
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   scrapeConfig,
   scrapedNetwork,
   storageChanges,
   messagingRecords,
+  scrapedAssets,
+  scriptEventsCount,
   onSaveConfig,
   onCollectSnapshot,
+  onScrapeAssets,
+  onDeleteAsset,
+  onExportZip,
   onFetchLogFile,
   onClearScrapes,
 }) => {
-  const [draft, setDraft] = useState<ScrapeConfig>(scrapeConfig);
+  const [draft, setDraft] = useState<ScrapeConfig>(() => normalizeScrapeConfig(scrapeConfig));
   const [newFilterPattern, setNewFilterPattern] = useState('');
   const [newFilterNote, setNewFilterNote] = useState('');
-  const [subTab, setSubTab] = useState<ScrapeSubTab>('network');
+  const [subTab, setSubTab] = useState<ScrapeSubTab>('assets');
+  const [assetCategoryFilter, setAssetCategoryFilter] = useState<ScrapedAssetCategory | 'all'>('all');
+  const [assetSearch, setAssetSearch] = useState('');
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const [zipOptions, setZipOptions] = useState<ScrapeZipExportOptions>({
+    includeAssets: true,
+    includeNetwork: true,
+    includeStorage: true,
+    includeMessaging: true,
+    includeScripts: true,
+    includeLogFile: true,
+  });
+
   const [logFileState, setLogFileState] = useState<{
     fileName: string;
     filePath: string;
     content: string;
     sizeBytes: number;
   } | null>(null);
+
   const [liveSnapshot, setLiveSnapshot] = useState<{
     url: string;
     localStorage: Record<string, string>;
@@ -61,10 +138,19 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
     serviceWorkers: string[];
     cookies: Array<{ name: string; value: string }>;
   } | null>(null);
-  const [busy, setBusy] = useState(false);
+
+  const [lastAssetScrape, setLastAssetScrape] = useState<{
+    pageUrl: string;
+    capturedCount: number;
+    skippedCount: number;
+  } | null>(null);
+
+  const [busySnapshot, setBusySnapshot] = useState(false);
+  const [busyAssets, setBusyAssets] = useState(false);
+  const [busyZip, setBusyZip] = useState(false);
 
   useEffect(() => {
-    setDraft(scrapeConfig);
+    setDraft(normalizeScrapeConfig(scrapeConfig));
   }, [scrapeConfig]);
 
   useEffect(() => {
@@ -73,9 +159,71 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
     }
   }, [subTab, onFetchLogFile]);
 
+  const totalAssetBytes = useMemo(
+    () => scrapedAssets.reduce((sum, asset) => sum + asset.sizeBytes, 0),
+    [scrapedAssets],
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<ScrapedAssetCategory, number> = {
+      document: 0,
+      stylesheet: 0,
+      script: 0,
+      image: 0,
+      font: 0,
+      media: 0,
+      data: 0,
+      other: 0,
+    };
+    for (const asset of scrapedAssets) {
+      counts[asset.category] = (counts[asset.category] || 0) + 1;
+    }
+    return counts;
+  }, [scrapedAssets]);
+
+  const filteredAssets = useMemo(() => {
+    const query = assetSearch.trim().toLowerCase();
+    return scrapedAssets.filter((asset) => {
+      if (assetCategoryFilter !== 'all' && asset.category !== assetCategoryFilter) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        asset.url.toLowerCase().includes(query) ||
+        asset.archivePath.toLowerCase().includes(query) ||
+        asset.fileName.toLowerCase().includes(query) ||
+        asset.mimeType.toLowerCase().includes(query)
+      );
+    });
+  }, [scrapedAssets, assetCategoryFilter, assetSearch]);
+
+  const selectedAsset = useMemo(
+    () => scrapedAssets.find((item) => item.id === selectedAssetId) || null,
+    [scrapedAssets, selectedAssetId],
+  );
+
+  const activeAssetCategories = draft.assetCategories ?? [...ALL_ASSET_CATEGORIES];
+
   const handleSave = async (nextCfg: ScrapeConfig) => {
-    setDraft(nextCfg);
-    await onSaveConfig(nextCfg);
+    const normalized = normalizeScrapeConfig(nextCfg);
+    setDraft(normalized);
+    setActionError(null);
+    try {
+      await onSaveConfig(normalized);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to save scrape configuration.');
+    }
+  };
+
+  const handleToggleAssetCategory = async (category: ScrapedAssetCategory) => {
+    const exists = activeAssetCategories.includes(category);
+    const nextCategories = exists
+      ? activeAssetCategories.filter((c) => c !== category)
+      : [...activeAssetCategories, category];
+    await handleSave({
+      ...draft,
+      assetCategories: nextCategories,
+    });
   };
 
   const handleAddRule = async (e: React.FormEvent) => {
@@ -98,13 +246,47 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   };
 
   const handleTriggerSnapshot = async () => {
-    setBusy(true);
+    setBusySnapshot(true);
+    setActionError(null);
     try {
       const res = await onCollectSnapshot();
       setLiveSnapshot(res.snapshot);
       setLogFileState(res.logFile);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to capture storage snapshot.');
     } finally {
-      setBusy(false);
+      setBusySnapshot(false);
+    }
+  };
+
+  const handleTriggerAssetScrape = async () => {
+    setBusyAssets(true);
+    setActionError(null);
+    try {
+      const res = await onScrapeAssets();
+      setLastAssetScrape({
+        pageUrl: res.pageUrl,
+        capturedCount: res.capturedCount,
+        skippedCount: res.skippedCount,
+      });
+      setLogFileState(res.logFile);
+      setSubTab('assets');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to scrape page assets and resources.');
+    } finally {
+      setBusyAssets(false);
+    }
+  };
+
+  const handleTriggerZipExport = async () => {
+    setBusyZip(true);
+    setActionError(null);
+    try {
+      await onExportZip(zipOptions);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to generate ZIP archive.');
+    } finally {
+      setBusyZip(false);
     }
   };
 
@@ -112,26 +294,46 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
     <div className="space-y-6">
       <div className="border-b border-[var(--border)] pb-4 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-[var(--ink)]">Data, Storage & Messaging Scraper</h1>
+          <h1 className="text-xl font-bold text-[var(--ink)]">Data, Assets & Storage Scraper</h1>
           <p className="text-sm text-[var(--ink-muted)]">
-            Capture all HTTP payloads, cookies, localStorage, IndexedDB, Cache, Service Workers, and WebSocket traffic with URL exclusions and external text logging.
+            Capture page assets & resources (HTML, CSS, JS, images, fonts, media), HTTP payloads, storage, and WebSocket traffic — and export the full scrape bundle as a ZIP archive.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={busyAssets}
+            data-testid="scrape-assets-btn"
+            onClick={() => void handleTriggerAssetScrape()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[2px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-[var(--accent-ink)] text-xs font-semibold whitespace-nowrap"
+          >
+            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{busyAssets ? 'Scraping Assets...' : 'Scrape Page Assets'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={busySnapshot}
             data-testid="scrape-snapshot-btn"
             onClick={() => void handleTriggerSnapshot()}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[2px] bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{busy ? 'Capturing...' : 'Scrape Storage Snapshot'}</span>
+            <span>{busySnapshot ? 'Capturing...' : 'Scrape Storage Snapshot'}</span>
           </button>
           <button
             type="button"
-            onClick={() => void onClearScrapes(false)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] text-xs font-medium text-[var(--ink)] whitespace-nowrap"
+            disabled={busyZip}
+            data-testid="export-scrape-zip-btn"
+            onClick={() => void handleTriggerZipExport()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[2px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <FolderArchive className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{busyZip ? 'Building ZIP...' : 'Export All as ZIP'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void onClearScrapes(false, 'all')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] text-xs font-medium whitespace-nowrap"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Clear Buffers</span>
@@ -139,11 +341,28 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
         </div>
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 px-4 py-2.5 border border-red-400 dark:border-red-800 bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 text-xs"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss error"
+            onClick={() => setActionError(null)}
+            className="p-0.5 hover:opacity-75"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Config & URL Exclusion Rules */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <section className="lg:col-span-6 p-5 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-4">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[var(--ink)]">Capture & External File Settings</h2>
+            <h2 className="text-sm font-bold text-[var(--ink)]">Capture & Asset Settings</h2>
             <button
               type="button"
               data-testid="toggle-scrape-master"
@@ -158,7 +377,18 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <label className="flex items-center gap-2 p-2.5 rounded-[2px] border border-[var(--border)] cursor-pointer sm:col-span-2 bg-[var(--surface-deep)]/40">
+              <input
+                type="checkbox"
+                data-testid="toggle-capture-assets"
+                checked={draft.captureAssets ?? true}
+                onChange={(e) => void handleSave({ ...draft, captureAssets: e.target.checked })}
+              />
+              <span className="font-semibold text-[var(--ink)]">
+                Auto-Capture Page Assets & Resources (HTML, CSS, JS, Images, Fonts, Media)
+              </span>
+            </label>
             <label className="flex items-center gap-2 p-2.5 rounded-[2px] border border-[var(--border)] cursor-pointer">
               <input
                 type="checkbox"
@@ -193,7 +423,49 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             </label>
           </div>
 
-          <div className="flex items-end gap-2">
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-semibold text-[var(--ink)]">Asset Types to Capture</span>
+              <div className="flex items-center gap-2 text-xs">
+                <label htmlFor="scrape-max-asset-size" className="text-[var(--ink-muted)]">
+                  Max per asset:
+                </label>
+                <select
+                  id="scrape-max-asset-size"
+                  value={draft.maxAssetSizeKb ?? 2048}
+                  onChange={(e) => void handleSave({ ...draft, maxAssetSizeKb: Number(e.target.value) })}
+                  className="rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-2 py-1 text-xs font-mono"
+                >
+                  <option value={512}>512 KB</option>
+                  <option value={1024}>1 MB</option>
+                  <option value={2048}>2 MB</option>
+                  <option value={5120}>5 MB</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_ASSET_CATEGORIES.map((category) => {
+                const enabled = activeAssetCategories.includes(category);
+                return (
+                  <button
+                    key={category}
+                    type="button"
+                    data-testid={`asset-cat-toggle-${category}`}
+                    onClick={() => void handleToggleAssetCategory(category)}
+                    className={`px-2.5 py-1 rounded-[2px] text-[11px] font-medium border transition-colors ${
+                      enabled
+                        ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)] font-semibold'
+                        : 'border-[var(--border)] text-[var(--ink-muted)] opacity-60'
+                    }`}
+                  >
+                    {CATEGORY_LABELS[category]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-end gap-2 border-t border-[var(--border)] pt-3">
             <div className="flex-1">
               <label htmlFor="scrape-log-filename" className="block text-xs text-slate-500 mb-1">
                 External Text File Name (stored under data/scrapes/)
@@ -220,7 +492,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
           <div>
             <h2 className="text-sm font-bold text-[var(--ink)]">URL Exclusion Filters</h2>
             <p className="text-xs text-[var(--ink-muted)]">
-              Skip scraping requests, storage changes, and WebSocket traffic matching enabled domains or URL patterns (e.g. example.com or *.analytics.net).
+              Skip scraping page assets, HTTP payloads, storage changes, and WebSocket traffic matching enabled domains or URL patterns (e.g. example.com or *.analytics.net).
             </p>
           </div>
 
@@ -251,7 +523,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             </button>
           </form>
 
-          <div className="space-y-1.5 max-h-40 overflow-auto">
+          <div className="space-y-1.5 max-h-56 overflow-auto">
             {draft.excludedUrlRules.map((rule) => (
               <div
                 key={rule.id}
@@ -303,6 +575,108 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
         </section>
       </div>
 
+      {/* Save Whole Scrape Data as ZIP */}
+      <section
+        data-testid="zip-export-section"
+        className="p-4 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Archive className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+            <div>
+              <h2 className="text-sm font-bold text-[var(--ink)]">Save Whole Scrape Data as ZIP Archive</h2>
+              <p className="text-xs text-[var(--ink-muted)]">
+                Packages manifest.json, captured assets/ files, structured JSON datasets (with auth headers redacted), and the session log into one downloadable .zip archive.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={busyZip}
+            data-testid="download-zip-bundle-btn"
+            onClick={() => void handleTriggerZipExport()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{busyZip ? 'Generating Archive...' : 'Download Complete Scrape (.zip)'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
+          <label className="flex items-center gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)]/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zipOptions.includeAssets}
+              onChange={(e) => setZipOptions((prev) => ({ ...prev, includeAssets: e.target.checked }))}
+            />
+            <span className="truncate">
+              Assets ({scrapedAssets.length} · {formatBytes(totalAssetBytes)})
+            </span>
+          </label>
+          <label className="flex items-center gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)]/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zipOptions.includeNetwork}
+              onChange={(e) => setZipOptions((prev) => ({ ...prev, includeNetwork: e.target.checked }))}
+            />
+            <span className="truncate">HTTP ({scrapedNetwork.length})</span>
+          </label>
+          <label className="flex items-center gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)]/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zipOptions.includeStorage}
+              onChange={(e) => setZipOptions((prev) => ({ ...prev, includeStorage: e.target.checked }))}
+            />
+            <span className="truncate">Storage ({storageChanges.length})</span>
+          </label>
+          <label className="flex items-center gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)]/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zipOptions.includeMessaging}
+              onChange={(e) => setZipOptions((prev) => ({ ...prev, includeMessaging: e.target.checked }))}
+            />
+            <span className="truncate">Messaging ({messagingRecords.length})</span>
+          </label>
+          <label className="flex items-center gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)]/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zipOptions.includeScripts}
+              onChange={(e) => setZipOptions((prev) => ({ ...prev, includeScripts: e.target.checked }))}
+            />
+            <span className="truncate">Scripts ({scriptEventsCount})</span>
+          </label>
+          <label className="flex items-center gap-2 px-2.5 py-2 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)]/50 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={zipOptions.includeLogFile}
+              onChange={(e) => setZipOptions((prev) => ({ ...prev, includeLogFile: e.target.checked }))}
+            />
+            <span className="truncate">Session .txt Log</span>
+          </label>
+        </div>
+      </section>
+
+      {lastAssetScrape && (
+        <section
+          data-testid="last-asset-scrape-summary"
+          className="px-4 py-3 border border-[var(--border-strong)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-3 text-xs"
+        >
+          <div>
+            <span className="font-bold text-[var(--ink)]">Last On-Demand Page Asset Scrape:</span>{' '}
+            <span className="font-mono text-[var(--ink-muted)] break-all">{lastAssetScrape.pageUrl}</span>
+          </div>
+          <div className="flex items-center gap-4 font-mono tabular-nums">
+            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+              Captured: {lastAssetScrape.capturedCount}
+            </span>
+            <span className="text-slate-500">Skipped: {lastAssetScrape.skippedCount}</span>
+            <span className="text-[var(--ink)] font-semibold">
+              Buffered Total: {scrapedAssets.length} ({formatBytes(totalAssetBytes)})
+            </span>
+          </div>
+        </section>
+      )}
+
       {liveSnapshot && (
         <section className="p-4 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-2">
           <div className="text-xs font-bold text-[var(--ink)]">
@@ -343,12 +717,13 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
         </section>
       )}
 
-      {/* Scraped Telemetry Tables */}
+      {/* Scraped Telemetry & Assets Tables */}
       <section className="border border-[var(--border)] rounded-[2px] bg-white dark:bg-slate-900 overflow-hidden">
         <div className="border-b border-[var(--border)] bg-[var(--surface-deep)]/70 px-3 py-2 flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-1 overflow-x-auto">
             {(
               [
+                ['assets', `Assets & Resources (${scrapedAssets.length})`],
                 ['network', `HTTP Payloads (${scrapedNetwork.length})`],
                 ['storage', `Storage & Workers (${storageChanges.length})`],
                 ['messaging', `WebSockets & Messaging (${messagingRecords.length})`],
@@ -358,6 +733,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
               <button
                 key={key}
                 type="button"
+                data-testid={`scrape-tab-${key}`}
                 onClick={() => setSubTab(key)}
                 className={`px-3 py-1.5 rounded-[2px] text-xs font-semibold whitespace-nowrap transition-colors ${
                   subTab === key
@@ -370,6 +746,240 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             ))}
           </div>
         </div>
+
+        {subTab === 'assets' && (
+          <div className="divide-y divide-[var(--border)]">
+            <div className="p-3 bg-[var(--surface-deep)]/40 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setAssetCategoryFilter('all')}
+                  className={`px-2.5 py-1 rounded-[2px] text-[11px] font-semibold transition-colors ${
+                    assetCategoryFilter === 'all'
+                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'border border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                  }`}
+                >
+                  All ({scrapedAssets.length})
+                </button>
+                {ALL_ASSET_CATEGORIES.map((category) => (
+                  <button
+                    key={category}
+                    type="button"
+                    onClick={() => setAssetCategoryFilter(category)}
+                    className={`px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors ${
+                      assetCategoryFilter === category
+                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold'
+                        : 'border border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    {CATEGORY_LABELS[category]} ({categoryCounts[category]})
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    data-testid="asset-search-input"
+                    aria-label="Filter scraped assets"
+                    placeholder="Filter URL, file, MIME..."
+                    value={assetSearch}
+                    onChange={(e) => setAssetSearch(e.target.value)}
+                    className="pl-8 pr-2.5 py-1 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] text-xs w-52"
+                  />
+                </div>
+                {scrapedAssets.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedAssetId(null);
+                      void onClearScrapes(false, 'assets');
+                    }}
+                    className="px-2.5 py-1 rounded-[2px] border border-[var(--border-strong)] text-xs text-[var(--ink-muted)] hover:text-red-500 whitespace-nowrap"
+                  >
+                    Clear Assets
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="max-h-96 overflow-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead className="bg-[var(--surface-deep)] text-slate-500 border-b border-[var(--border)] sticky top-0">
+                  <tr>
+                    <th className="py-2 px-3">Archive Path / URL</th>
+                    <th className="py-2 px-3">Category</th>
+                    <th className="py-2 px-3">MIME Type</th>
+                    <th className="py-2 px-3">Source</th>
+                    <th className="py-2 px-3 text-right">Size</th>
+                    <th className="py-2 px-3">SHA-256</th>
+                    <th className="py-2 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredAssets.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
+                        {scrapedAssets.length === 0
+                          ? 'No page assets captured yet. Navigate inside the built-in browser or click "Scrape Page Assets" to capture HTML, CSS, JS, images, fonts, and inline resources.'
+                          : 'No assets match the current category or search filter.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAssets.map((asset) => {
+                      const isSelected = asset.id === selectedAssetId;
+                      return (
+                        <tr
+                          key={asset.id}
+                          data-testid="scraped-asset-row"
+                          className={`border-b border-slate-100 dark:border-slate-800/70 align-top transition-colors ${
+                            isSelected ? 'bg-[var(--accent)]/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          <td className="py-2 px-3 max-w-xs">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedAssetId(isSelected ? null : asset.id)}
+                              className="text-left group block w-full"
+                            >
+                              <div className="font-mono font-semibold text-[var(--ink)] group-hover:text-[var(--accent)] truncate">
+                                {asset.archivePath}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-500 truncate">{asset.url}</div>
+                            </button>
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)] font-mono text-[11px] text-[var(--ink)]">
+                              {asset.category === 'image' ? (
+                                <ImageIcon className="w-3 h-3 text-emerald-500" aria-hidden="true" />
+                              ) : (
+                                <FileCode2 className="w-3 h-3 text-blue-500" aria-hidden="true" />
+                              )}
+                              {CATEGORY_LABELS[asset.category]}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                            {asset.mimeType}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap text-[var(--ink-muted)]">
+                            {SOURCE_LABELS[asset.source]}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-right whitespace-nowrap tabular-nums">
+                            {formatBytes(asset.sizeBytes)}
+                          </td>
+                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                            {asset.sha256.slice(0, 12)}
+                          </td>
+                          <td className="py-2 px-3 whitespace-nowrap text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                title="Inspect asset preview"
+                                aria-label={`Inspect ${asset.fileName}`}
+                                onClick={() => setSelectedAssetId(isSelected ? null : asset.id)}
+                                className={`p-1 rounded-[2px] border ${
+                                  isSelected
+                                    ? 'border-[var(--accent)] text-[var(--accent)]'
+                                    : 'border-[var(--border)] text-slate-500 hover:text-[var(--ink)]'
+                                }`}
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </button>
+                              <a
+                                href={`/api/scrape/assets/${encodeURIComponent(asset.id)}/download`}
+                                download={asset.fileName}
+                                title={`Download ${asset.fileName}`}
+                                aria-label={`Download ${asset.fileName}`}
+                                className="p-1 rounded-[2px] border border-[var(--border)] text-slate-500 hover:text-emerald-600"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </a>
+                              <button
+                                type="button"
+                                title="Remove asset"
+                                aria-label={`Delete ${asset.fileName}`}
+                                onClick={() => {
+                                  if (isSelected) setSelectedAssetId(null);
+                                  void onDeleteAsset(asset.id);
+                                }}
+                                className="p-1 rounded-[2px] border border-[var(--border)] text-slate-500 hover:text-red-500"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {selectedAsset && (
+              <div
+                data-testid="asset-preview-pane"
+                className="p-4 bg-[var(--surface-deep)]/60 space-y-3 border-t border-[var(--border-strong)]"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-mono font-bold text-[var(--ink)] break-all">{selectedAsset.archivePath}</div>
+                    <div className="font-mono text-[11px] text-[var(--ink-muted)] break-all">{selectedAsset.url}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={`/api/scrape/assets/${encodeURIComponent(selectedAsset.id)}/download`}
+                      download={selectedAsset.fileName}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[2px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Download File</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAssetId(null)}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--border-strong)] text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Close</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-4 text-[11px] font-mono text-[var(--ink-muted)]">
+                  <span>MIME: {selectedAsset.mimeType}</span>
+                  <span>Size: {formatBytes(selectedAsset.sizeBytes)}</span>
+                  <span>Source: {SOURCE_LABELS[selectedAsset.source]}</span>
+                  <span>SHA-256: {selectedAsset.sha256}</span>
+                </div>
+
+                {selectedAsset.previewDataUrl ? (
+                  <div className="p-3 border border-[var(--border)] bg-slate-950/20 inline-block">
+                    <img
+                      src={selectedAsset.previewDataUrl}
+                      alt={selectedAsset.fileName}
+                      className="max-h-56 max-w-full object-contain"
+                    />
+                  </div>
+                ) : selectedAsset.previewText ? (
+                  <pre className="p-3 rounded-[2px] bg-slate-950 text-slate-200 font-mono text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">
+                    {selectedAsset.previewText}
+                  </pre>
+                ) : (
+                  <div className="p-3 rounded-[2px] border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--ink-muted)]">
+                    Binary asset ({formatBytes(selectedAsset.sizeBytes)}). Use Download File or Export All as ZIP to inspect the full binary content.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {subTab === 'network' && (
           <div className="max-h-96 overflow-auto">
@@ -515,7 +1125,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
                 </a>
                 <button
                   type="button"
-                  onClick={() => void onClearScrapes(true).then(() => onFetchLogFile().then(setLogFileState))}
+                  onClick={() => void onClearScrapes(true, 'all').then(() => onFetchLogFile().then(setLogFileState))}
                   className="px-2.5 py-1.5 rounded-[2px] border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400 text-xs font-medium whitespace-nowrap"
                 >
                   Truncate File

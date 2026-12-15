@@ -364,14 +364,54 @@ export interface UrlFilterRule {
   note?: string;
 }
 
+export type ScrapedAssetCategory =
+  | 'document'
+  | 'stylesheet'
+  | 'script'
+  | 'image'
+  | 'font'
+  | 'media'
+  | 'data'
+  | 'other';
+
 export interface ScrapeConfig {
   enabled: boolean;
   captureNetworkPayloads: boolean;
   captureStorageChanges: boolean;
   captureMessaging: boolean;
+  captureAssets?: boolean;
+  assetCategories?: ScrapedAssetCategory[];
+  maxAssetSizeKb?: number;
   writeExternalFile: boolean;
   logFileName: string;
   excludedUrlRules: UrlFilterRule[];
+}
+
+export interface ScrapedAssetRecord {
+  id: string;
+  timestamp: string;
+  url: string;
+  pageUrl: string;
+  category: ScrapedAssetCategory;
+  mimeType: string;
+  fileName: string;
+  archivePath: string;
+  sizeBytes: number;
+  sha256: string;
+  source: 'cdp-network' | 'cdp-resource-tree' | 'dom-inline' | 'dom-snapshot';
+  isBinary: boolean;
+  previewText?: string;
+  previewDataUrl?: string;
+  status?: number;
+}
+
+export interface ScrapeZipExportOptions {
+  includeAssets: boolean;
+  includeNetwork: boolean;
+  includeStorage: boolean;
+  includeMessaging: boolean;
+  includeScripts: boolean;
+  includeLogFile: boolean;
 }
 
 export interface ScriptMonitorConfig {

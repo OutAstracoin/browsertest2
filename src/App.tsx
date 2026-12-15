@@ -44,6 +44,8 @@ import type {
   PluginDefinition,
   RequestInterceptorConfig,
   ScrapeConfig,
+  ScrapeZipExportOptions,
+  ScrapedAssetRecord,
   ScrapedNetworkRecord,
   ScriptCompilationEvent,
   ScriptMonitorConfig,
@@ -59,55 +61,129 @@ import type {
 import { apiJson, triggerClientDownload } from './utils/apiClient';
 import { loadOfflineWorkspace, saveOfflineWorkspace } from './utils/offlineDb';
 
-const ApiFuzzerPanel = lazy(() =>
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+  retries = 2,
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        return await importer();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
+interface PanelErrorBoundaryProps {
+  resetKey: string;
+  children: React.ReactNode;
+}
+
+interface PanelErrorBoundaryState {
+  error: Error | null;
+}
+
+class PanelErrorBoundary extends React.Component<PanelErrorBoundaryProps, PanelErrorBoundaryState> {
+  public override state: PanelErrorBoundaryState = { error: null };
+
+  public static getDerivedStateFromError(error: Error): PanelErrorBoundaryState {
+    return { error };
+  }
+
+  public override componentDidUpdate(prevProps: PanelErrorBoundaryProps): void {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.error) {
+      this.setState({ error: null });
+    }
+  }
+
+  public override render(): React.ReactNode {
+    if (this.state.error) {
+      return (
+        <div
+          role="alert"
+          className="panel-chrome p-6 border-2 border-red-500/40 bg-[var(--surface)] space-y-3 font-mono text-xs"
+        >
+          <div className="font-bold text-red-400">Workbench module failed to load</div>
+          <div className="text-[var(--ink-muted)] break-all">{this.state.error.message}</div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => this.setState({ error: null })}
+              className="px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--accent)]"
+            >
+              Retry Module
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="px-3 py-1.5 border border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--accent)]"
+            >
+              Reload App
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const ApiFuzzerPanel = lazyWithRetry(() =>
   import('./components/ApiFuzzerPanel').then((m) => ({ default: m.ApiFuzzerPanel })),
 );
-const AutomationPanel = lazy(() =>
+const AutomationPanel = lazyWithRetry(() =>
   import('./components/AutomationPanel').then((m) => ({ default: m.AutomationPanel })),
 );
-const ExportImportPanel = lazy(() =>
+const ExportImportPanel = lazyWithRetry(() =>
   import('./components/ExportImportPanel').then((m) => ({ default: m.ExportImportPanel })),
 );
-const ExtensionsPanel = lazy(() =>
+const ExtensionsPanel = lazyWithRetry(() =>
   import('./components/ExtensionsPanel').then((m) => ({ default: m.ExtensionsPanel })),
 );
-const GraphQLInspectorPanel = lazy(() =>
+const GraphQLInspectorPanel = lazyWithRetry(() =>
   import('./components/GraphQLInspectorPanel').then((m) => ({ default: m.GraphQLInspectorPanel })),
 );
-const HarDiffPanel = lazy(() =>
+const HarDiffPanel = lazyWithRetry(() =>
   import('./components/HarDiffPanel').then((m) => ({ default: m.HarDiffPanel })),
 );
-const LoadTestPanel = lazy(() =>
+const LoadTestPanel = lazyWithRetry(() =>
   import('./components/LoadTestPanel').then((m) => ({ default: m.LoadTestPanel })),
 );
-const MockRulesPanel = lazy(() =>
+const MockRulesPanel = lazyWithRetry(() =>
   import('./components/MockRulesPanel').then((m) => ({ default: m.MockRulesPanel })),
 );
-const OAuthVaultPanel = lazy(() =>
+const OAuthVaultPanel = lazyWithRetry(() =>
   import('./components/OAuthVaultPanel').then((m) => ({ default: m.OAuthVaultPanel })),
 );
-const PluginsPanel = lazy(() =>
+const PluginsPanel = lazyWithRetry(() =>
   import('./components/PluginsPanel').then((m) => ({ default: m.PluginsPanel })),
 );
-const PrivacyPanel = lazy(() =>
+const PrivacyPanel = lazyWithRetry(() =>
   import('./components/PrivacyPanel').then((m) => ({ default: m.PrivacyPanel })),
 );
-const ProfilesVaultPanel = lazy(() =>
+const ProfilesVaultPanel = lazyWithRetry(() =>
   import('./components/ProfilesVaultPanel').then((m) => ({ default: m.ProfilesVaultPanel })),
 );
-const RecordingsPanel = lazy(() =>
+const RecordingsPanel = lazyWithRetry(() =>
   import('./components/RecordingsPanel').then((m) => ({ default: m.RecordingsPanel })),
 );
-const ScraperPanel = lazy(() =>
+const ScraperPanel = lazyWithRetry(() =>
   import('./components/ScraperPanel').then((m) => ({ default: m.ScraperPanel })),
 );
-const ScriptGuardPanel = lazy(() =>
+const ScriptGuardPanel = lazyWithRetry(() =>
   import('./components/ScriptGuardPanel').then((m) => ({ default: m.ScriptGuardPanel })),
 );
-const SecurityScanPanel = lazy(() =>
+const SecurityScanPanel = lazyWithRetry(() =>
   import('./components/SecurityScanPanel').then((m) => ({ default: m.SecurityScanPanel })),
 );
-const WebSocketInspectorPanel = lazy(() =>
+const WebSocketInspectorPanel = lazyWithRetry(() =>
   import('./components/WebSocketInspectorPanel').then((m) => ({ default: m.WebSocketInspectorPanel })),
 );
 
@@ -152,6 +228,7 @@ export default function App() {
   const [scrapedNetwork, setScrapedNetwork] = useState<ScrapedNetworkRecord[]>([]);
   const [storageChanges, setStorageChanges] = useState<StorageChangeRecord[]>([]);
   const [messagingRecords, setMessagingRecords] = useState<MessagingRecord[]>([]);
+  const [scrapedAssets, setScrapedAssets] = useState<ScrapedAssetRecord[]>([]);
   const [scriptEvents, setScriptEvents] = useState<ScriptCompilationEvent[]>([]);
   const [wsFrames, setWsFrames] = useState<WebSocketFrameEntry[]>([]);
   const [wsConnections, setWsConnections] = useState<WebSocketConnectionInfo[]>([]);
@@ -238,6 +315,7 @@ export default function App() {
       if (data.scrapedNetwork) setScrapedNetwork(data.scrapedNetwork);
       if (data.storageChanges) setStorageChanges(data.storageChanges);
       if (data.messagingRecords) setMessagingRecords(data.messagingRecords);
+      if (data.scrapedAssets) setScrapedAssets(data.scrapedAssets);
       if (data.scriptEvents) setScriptEvents(data.scriptEvents);
       if (data.wsFrames) setWsFrames(data.wsFrames);
       if (data.wsConnections) setWsConnections(data.wsConnections);
@@ -279,6 +357,9 @@ export default function App() {
     },
     onScrapeMessaging: (entry) => {
       setMessagingRecords((prev) => [entry, ...prev].slice(0, 200));
+    },
+    onScrapeAsset: (entry) => {
+      setScrapedAssets((prev) => [entry, ...prev.filter((a) => a.id !== entry.id)].slice(0, 200));
     },
     onScriptEvent: (entry) => {
       setScriptEvents((prev) => [entry, ...prev].slice(0, 250));
@@ -327,6 +408,7 @@ export default function App() {
       scrapedNetwork?: ScrapedNetworkRecord[];
       storageChanges?: StorageChangeRecord[];
       messagingRecords?: MessagingRecord[];
+      scrapedAssets?: ScrapedAssetRecord[];
       scriptEvents?: ScriptCompilationEvent[];
       wsFrames?: WebSocketFrameEntry[];
       wsConnections?: WebSocketConnectionInfo[];
@@ -346,6 +428,7 @@ export default function App() {
         if (data.scrapedNetwork) setScrapedNetwork(data.scrapedNetwork);
         if (data.storageChanges) setStorageChanges(data.storageChanges);
         if (data.messagingRecords) setMessagingRecords(data.messagingRecords);
+        if (data.scrapedAssets) setScrapedAssets(data.scrapedAssets);
         if (data.scriptEvents) setScriptEvents(data.scriptEvents);
         if (data.wsFrames) setWsFrames(data.wsFrames);
         if (data.wsConnections) setWsConnections(data.wsConnections);
@@ -717,7 +800,7 @@ export default function App() {
           oauthTokensCount={oauthTokens.length}
           securityFindingsCount={securityFindingsCount}
           fuzzAnomaliesCount={activeFuzzRun?.anomalies || 0}
-          scrapeCount={scrapedNetwork.length + storageChanges.length + messagingRecords.length}
+          scrapeCount={scrapedNetwork.length + storageChanges.length + messagingRecords.length + scrapedAssets.length}
           scriptEventsCount={scriptEvents.length}
           extensionsCount={extensions.filter((e) => e.enabled).length}
           loadTestCount={loadTestHistory.length}
@@ -864,7 +947,8 @@ export default function App() {
           )}
 
           {activeTab !== 'browser' && (
-            <Suspense fallback={<PanelLoadingFallback />}>
+            <PanelErrorBoundary resetKey={activeTab}>
+              <Suspense fallback={<PanelLoadingFallback />}>
               {activeTab === 'security' && (
                 <SecurityScanPanel
                   networkLogs={networkLogs}
@@ -1004,13 +1088,15 @@ export default function App() {
                   scrapedNetwork={scrapedNetwork}
                   storageChanges={storageChanges}
                   messagingRecords={messagingRecords}
+                  scrapedAssets={scrapedAssets}
+                  scriptEventsCount={scriptEvents.length}
                   onSaveConfig={async (cfg: ScrapeConfig) => {
                     const res = await apiJson<{ workspace: WorkspaceSnapshot }>('/api/scrape/config', {
                       method: 'POST',
                       body: JSON.stringify(cfg),
                     });
                     applyWorkspaceSnapshot(res.workspace);
-                    showToast('Updated scraping and URL exclusion filters.');
+                    showToast('Updated scraping, asset filters, and URL exclusions.');
                   }}
                   onCollectSnapshot={async () => {
                     const res = await apiJson<{
@@ -1028,19 +1114,67 @@ export default function App() {
                     showToast(`Scraped live storage & worker state for ${res.snapshot.url}.`);
                     return res;
                   }}
+                  onScrapeAssets={async () => {
+                    const res = await apiJson<{
+                      pageUrl: string;
+                      capturedCount: number;
+                      skippedCount: number;
+                      scrapedAssets: ScrapedAssetRecord[];
+                      logFile: { fileName: string; filePath: string; content: string; sizeBytes: number };
+                    }>('/api/scrape/assets', { method: 'POST' });
+                    setScrapedAssets(res.scrapedAssets || []);
+                    showToast(`Scraped ${res.capturedCount} page asset(s) & resource(s) from ${res.pageUrl}.`);
+                    return res;
+                  }}
+                  onDeleteAsset={async (id: string) => {
+                    const res = await apiJson<{ scrapedAssets: ScrapedAssetRecord[] }>(
+                      `/api/scrape/assets/${encodeURIComponent(id)}`,
+                      { method: 'DELETE' },
+                    );
+                    setScrapedAssets(res.scrapedAssets || []);
+                    showToast('Removed asset from scrape buffer.');
+                  }}
+                  onExportZip={async (options: ScrapeZipExportOptions) => {
+                    const resp = await fetch('/api/scrape/export-zip', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify(options),
+                    });
+                    if (!resp.ok) {
+                      const errText = await resp.text().catch(() => '');
+                      throw new Error(errText || `ZIP export failed (HTTP ${resp.status})`);
+                    }
+                    const blob = await resp.blob();
+                    const disposition = resp.headers.get('Content-Disposition') || '';
+                    const nameMatch = disposition.match(/filename="([^"]+)"/);
+                    const fileName = nameMatch?.[1] || `prismqa-scrape-bundle-${Date.now()}.zip`;
+                    const entryCount = resp.headers.get('X-Prism-Zip-Entries') || '';
+                    const blobUrl = URL.createObjectURL(blob);
+                    const anchor = document.createElement('a');
+                    anchor.href = blobUrl;
+                    anchor.download = fileName;
+                    document.body.appendChild(anchor);
+                    anchor.click();
+                    anchor.remove();
+                    setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+                    showToast(
+                      `Saved ZIP archive ${fileName}${entryCount ? ` (${entryCount} files)` : ''} (${Math.max(1, Math.round(blob.size / 1024))} KB).`,
+                    );
+                  }}
                   onFetchLogFile={() =>
                     apiJson<{ fileName: string; filePath: string; content: string; sizeBytes: number }>(
                       '/api/scrape/log-file',
                     )
                   }
-                  onClearScrapes={async (clearFile) => {
+                  onClearScrapes={async (clearFile, target = 'all') => {
                     await apiJson('/api/scrape/clear', {
                       method: 'POST',
-                      body: JSON.stringify({ target: 'all', clearFile }),
+                      body: JSON.stringify({ target, clearFile }),
                     });
-                    setScrapedNetwork([]);
-                    setStorageChanges([]);
-                    setMessagingRecords([]);
+                    if (target === 'all' || target === 'network') setScrapedNetwork([]);
+                    if (target === 'all' || target === 'storage') setStorageChanges([]);
+                    if (target === 'all' || target === 'messaging') setMessagingRecords([]);
+                    if (target === 'all' || target === 'assets') setScrapedAssets([]);
                     showToast(
                       clearFile ? 'Cleared buffers and external text log file.' : 'Cleared in-memory scrape buffers.',
                     );
@@ -1304,7 +1438,8 @@ export default function App() {
                   }}
                 />
               )}
-            </Suspense>
+              </Suspense>
+            </PanelErrorBoundary>
           )}
         </main>
       </div>

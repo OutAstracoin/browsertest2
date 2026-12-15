@@ -1,3 +1,4 @@
+import { ALL_ASSET_CATEGORIES, DEFAULT_MAX_ASSET_SIZE_KB, normalizeScrapeConfig } from './scrapeAssets';
 import { sanitizeCertificatePins } from './tls';
 import type {
   AutomationSuite,
@@ -399,6 +400,9 @@ export function createDefaultScrapeConfig(): ScrapeConfig {
     captureNetworkPayloads: true,
     captureStorageChanges: true,
     captureMessaging: true,
+    captureAssets: true,
+    assetCategories: [...ALL_ASSET_CATEGORIES],
+    maxAssetSizeKb: DEFAULT_MAX_ASSET_SIZE_KB,
     writeExternalFile: true,
     logFileName: 'session-scrape-log.txt',
     excludedUrlRules: [
@@ -603,7 +607,7 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
     suites: Array.isArray(ws.suites) ? ws.suites : createDefaultSuites(),
     plugins: Array.isArray(ws.plugins) ? ws.plugins : createDefaultPlugins(),
     recordings: Array.isArray(ws.recordings) ? ws.recordings : [],
-    scrapeConfig: ws.scrapeConfig || createDefaultScrapeConfig(),
+    scrapeConfig: normalizeScrapeConfig(ws.scrapeConfig || createDefaultScrapeConfig()),
     scriptMonitorConfig: ws.scriptMonitorConfig || createDefaultScriptMonitorConfig(),
     extensions: Array.isArray(ws.extensions) ? ws.extensions : createDefaultExtensions(),
     loadTestSuites: Array.isArray(ws.loadTestSuites) ? ws.loadTestSuites : createDefaultLoadTestSuites(),

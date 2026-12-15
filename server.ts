@@ -240,6 +240,26 @@ export async function startWorkbenchServer(
     broadcastWs({ type: 'script-event', payload: evt });
   });
 
+  chromium.on(
+    'scraped-asset',
+    (rawAsset: {
+      url: string;
+      pageUrl: string;
+      mimeType: string;
+      cdpResourceType?: string;
+      data: Buffer;
+      source: 'cdp-network' | 'cdp-resource-tree' | 'dom-inline' | 'dom-snapshot';
+      status?: number;
+      suggestedName?: string;
+    }) => {
+      const cfg = getScrapeConfig();
+      const recorded = scrapeLogger.recordScrapedAsset(rawAsset, cfg);
+      if (recorded) {
+        broadcastWs({ type: 'scrape-asset', payload: recorded });
+      }
+    },
+  );
+
   chromium.on('tabs-changed', (payload) => {
     broadcastWs({ type: 'tabs', payload });
   });
@@ -378,6 +398,7 @@ export async function startWorkbenchServer(
           storageChanges: scrapeLogger.storageChanges.slice(0, 100),
           messagingRecords: scrapeLogger.messagingRecords.slice(0, 100),
           scriptEvents: scrapeLogger.scriptEvents.slice(0, 120),
+          scrapedAssets: scrapeLogger.scrapedAssets.slice(0, 150),
           wsFrames: wsFramesBuffer.slice(0, 150),
           wsConnections: Array.from(wsConnectionsMap.values()),
           activeLoadTest: loadTester.getLatestSummary(),

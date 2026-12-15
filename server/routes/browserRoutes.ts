@@ -34,6 +34,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
       storageChanges: scrapeLogger.storageChanges.slice(0, 120),
       messagingRecords: scrapeLogger.messagingRecords.slice(0, 120),
       scriptEvents: scrapeLogger.scriptEvents.slice(0, 120),
+      scrapedAssets: scrapeLogger.scrapedAssets.slice(0, 150),
       wsFrames: wsFramesBuffer.slice(0, 150),
       wsConnections: Array.from(wsConnectionsMap.values()),
       activeLoadTest: loadTester.getLatestSummary(),

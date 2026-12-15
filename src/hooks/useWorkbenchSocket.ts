@@ -8,6 +8,7 @@ import type {
   MacroStep,
   MessagingRecord,
   NetworkLogEntry,
+  ScrapedAssetRecord,
   ScrapedNetworkRecord,
   ScriptCompilationEvent,
   StorageChangeRecord,
@@ -46,6 +47,7 @@ interface UseWorkbenchSocketOptions {
     storageChanges?: StorageChangeRecord[];
     messagingRecords?: MessagingRecord[];
     scriptEvents?: ScriptCompilationEvent[];
+    scrapedAssets?: ScrapedAssetRecord[];
     wsFrames?: WebSocketFrameEntry[];
     wsConnections?: WebSocketConnectionInfo[];
     activeLoadTest?: LoadTestRunSummary | null;
@@ -67,6 +69,7 @@ interface UseWorkbenchSocketOptions {
   onScrapeNetwork: (entry: ScrapedNetworkRecord) => void;
   onScrapeStorage: (entry: StorageChangeRecord) => void;
   onScrapeMessaging: (entry: MessagingRecord) => void;
+  onScrapeAsset?: (entry: ScrapedAssetRecord) => void;
   onScriptEvent: (entry: ScriptCompilationEvent) => void;
   onWsFrame: (frame: WebSocketFrameEntry) => void;
   onWsConnection: (conn: WebSocketConnectionInfo) => void;
@@ -141,6 +144,9 @@ export function useWorkbenchSocket(options: UseWorkbenchSocketOptions) {
               break;
             case 'scrape-messaging':
               callbacksRef.current.onScrapeMessaging(msg.payload as MessagingRecord);
+              break;
+            case 'scrape-asset':
+              callbacksRef.current.onScrapeAsset?.(msg.payload as ScrapedAssetRecord);
               break;
             case 'script-event':
               callbacksRef.current.onScriptEvent(msg.payload as ScriptCompilationEvent);

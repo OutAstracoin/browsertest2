@@ -1,10 +1,11 @@
-import type { Express } from 'express';
+import type { Express, Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDefaultTlsFingerprint, normalizeWorkspaceSnapshot } from '../../src/shared/defaults';
 import { normalizeInterceptorConfig } from '../../src/shared/interceptor';
 import { clampMockDelayMs, clampMockStatusCode, validateMockRulePattern } from '../../src/shared/mockRules';
 import { shouldScrapeUrl } from '../../src/shared/rules';
+import { normalizeScrapeConfig } from '../../src/shared/scrapeAssets';
 import { sanitizeCertificatePins } from '../../src/shared/tls';
 import type {
   ChromiumExtension,
@@ -13,6 +14,7 @@ import type {
   OAuthTokenEntry,
   RequestInterceptorConfig,
   ScrapeConfig,
+  ScrapeZipExportOptions,
   ScriptMonitorConfig,
   StorageChangeRecord,
   TlsFingerprintConfig,
@@ -38,15 +40,17 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     broadcastWs,
   } = ctx;
 
-  // Scraping, Storage & External Text File Log Routes
+  // Scraping, Storage, Assets & External Text File Log Routes
   app.get('/api/scrape/state', (_req, res) => {
-    const cfg = getScrapeConfig();
+    const cfg = normalizeScrapeConfig(getScrapeConfig());
     const logFile = scrapeLogger.readExternalLogTail(cfg.logFileName);
     res.json({
       scrapeConfig: cfg,
       scrapedNetwork: scrapeLogger.scrapedNetwork.slice(0, 150),
       storageChanges: scrapeLogger.storageChanges.slice(0, 150),
       messagingRecords: scrapeLogger.messagingRecords.slice(0, 150),
+      scrapedAssets: scrapeLogger.scrapedAssets.slice(0, 150),
+      assetStats: scrapeLogger.getAssetStats(),
       logFile,
     });
   });
@@ -55,7 +59,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     '/api/scrape/config',
     asyncRoute(async (req, res) => {
       try {
-        const cfg = req.body as ScrapeConfig;
+        const cfg = normalizeScrapeConfig(req.body as Partial<ScrapeConfig>);
         const nextWorkspace = vault.updateSnapshot((ws) => ({
           ...normalizeWorkspaceSnapshot(ws),
           scrapeConfig: cfg,
@@ -67,6 +71,116 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
       }
     }),
   );
+
+  app.post(
+    '/api/scrape/assets',
+    asyncRoute(async (_req, res) => {
+      try {
+        const cfg = normalizeScrapeConfig(getScrapeConfig());
+        const { pageUrl, assets } = await chromium.collectPageAssetsAndResources();
+        let capturedCount = 0;
+        let skippedCount = 0;
+        for (const item of assets) {
+          const recorded = scrapeLogger.recordScrapedAsset(item, cfg);
+          if (recorded) {
+            capturedCount += 1;
+            broadcastWs({ type: 'scrape-asset', payload: recorded });
+          } else {
+            skippedCount += 1;
+          }
+        }
+        res.json({
+          pageUrl,
+          capturedCount,
+          skippedCount,
+          scrapedAssets: scrapeLogger.scrapedAssets.slice(0, 150),
+          assetStats: scrapeLogger.getAssetStats(),
+          logFile: scrapeLogger.readExternalLogTail(cfg.logFileName),
+        });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to scrape page assets' });
+      }
+    }),
+  );
+
+  app.get('/api/scrape/assets/:id/download', (req, res) => {
+    const payload = scrapeLogger.getAssetPayload(String(req.params.id || ''));
+    if (!payload) {
+      res.status(404).json({ error: 'Scraped asset not found in buffer' });
+      return;
+    }
+    const safeFileName = payload.record.fileName.replace(/["\r\n\\]/g, '_');
+    // Force download & nosniff so untrusted scraped HTML/SVG/JS never executes in the workbench origin
+    const safeContentType = /html|svg|javascript|xml/i.test(payload.record.mimeType)
+      ? 'application/octet-stream'
+      : payload.record.mimeType;
+    res.setHeader('Content-Type', safeContentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(payload.data);
+  });
+
+  app.delete('/api/scrape/assets/:id', (req, res) => {
+    const deleted = scrapeLogger.deleteAsset(String(req.params.id || ''));
+    if (!deleted) {
+      res.status(404).json({ error: 'Scraped asset not found' });
+      return;
+    }
+    res.json({
+      ok: true,
+      scrapedAssets: scrapeLogger.scrapedAssets.slice(0, 150),
+      assetStats: scrapeLogger.getAssetStats(),
+    });
+  });
+
+  const handleZipExport = (rawOpts: Partial<ScrapeZipExportOptions> | undefined, res: Response) => {
+    const cfg = normalizeScrapeConfig(getScrapeConfig());
+    const options: ScrapeZipExportOptions = {
+      includeAssets: rawOpts?.includeAssets !== false,
+      includeNetwork: rawOpts?.includeNetwork !== false,
+      includeStorage: rawOpts?.includeStorage !== false,
+      includeMessaging: rawOpts?.includeMessaging !== false,
+      includeScripts: rawOpts?.includeScripts !== false,
+      includeLogFile: rawOpts?.includeLogFile !== false,
+    };
+    const bundle = scrapeLogger.buildScrapeZipBundle(options, cfg, {
+      activeProfileName: getActiveProfile().name,
+      currentUrl: chromium.getStatus().currentUrl,
+    });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${bundle.fileName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Prism-Zip-Entries', String(bundle.entryCount));
+    res.send(bundle.buffer);
+  };
+
+  app.post('/api/scrape/export-zip', (req, res) => {
+    try {
+      handleZipExport(req.body as Partial<ScrapeZipExportOptions>, res);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build scrape ZIP archive' });
+    }
+  });
+
+  app.get('/api/scrape/export-zip', (req, res) => {
+    try {
+      const q = req.query;
+      const parseFlag = (v: unknown) => v !== '0' && v !== 'false';
+      handleZipExport(
+        {
+          includeAssets: parseFlag(q.assets),
+          includeNetwork: parseFlag(q.network),
+          includeStorage: parseFlag(q.storage),
+          includeMessaging: parseFlag(q.messaging),
+          includeScripts: parseFlag(q.scripts),
+          includeLogFile: parseFlag(q.logFile),
+        },
+        res,
+      );
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build scrape ZIP archive' });
+    }
+  });
 
   app.post(
     '/api/scrape/snapshot',
@@ -151,7 +265,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
   });
 
   app.post('/api/scrape/clear', (req, res) => {
-    const target = String(req.body?.target || 'all') as 'network' | 'storage' | 'messaging' | 'scripts' | 'all';
+    const target = String(req.body?.target || 'all') as 'network' | 'storage' | 'messaging' | 'scripts' | 'assets' | 'all';
     const clearFile = Boolean(req.body?.clearFile);
     scrapeLogger.clearMemory(target);
     if (clearFile) {

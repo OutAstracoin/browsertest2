@@ -69,6 +69,7 @@ interface TabSession {
   sessionRestoreScriptId: string | null;
   wsUrls: Map<string, { url: string; createdAt: string; frameCount: number }>;
   cdpPendingRequests: Map<string, { url: string; method: string; startMs: number; headers: Record<string, string>; type: string; postData?: string }>;
+  cdpAssetCandidates: Map<string, { url: string; pageUrl: string; mimeType: string; cdpResourceType: string; status: number }>;
   mockedNetworkOverrides: Map<string, { ruleName: string; bodySnippet: string }>;
 }
 
@@ -343,6 +344,7 @@ export class ChromiumEngine extends EventEmitter {
       sessionRestoreScriptId: null,
       wsUrls: new Map(),
       cdpPendingRequests: new Map(),
+      cdpAssetCandidates: new Map(),
       mockedNetworkOverrides: new Map(),
     };
 
@@ -667,6 +669,7 @@ export class ChromiumEngine extends EventEmitter {
       const requestId = String(params.requestId || '');
       if (!requestId) return;
       tab.cdpPendingRequests.delete(requestId);
+      tab.cdpAssetCandidates.delete(requestId);
       tab.mockedNetworkOverrides.delete(requestId);
     });
 
@@ -677,6 +680,7 @@ export class ChromiumEngine extends EventEmitter {
         url?: string;
         status?: number;
         statusText?: string;
+        mimeType?: string;
         headers?: Record<string, string>;
         encodedDataLength?: number;
       } | undefined;
@@ -689,6 +693,27 @@ export class ChromiumEngine extends EventEmitter {
       }
       const mockOverride = tab.mockedNetworkOverrides.get(requestId);
       if (mockOverride) tab.mockedNetworkOverrides.delete(requestId);
+
+      // Track finished response body candidate for passive live asset scraping
+      if (
+        this.scrapeConfig.enabled &&
+        this.scrapeConfig.captureAssets !== false &&
+        parsed &&
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        (resp.status || 200) < 400
+      ) {
+        tab.cdpAssetCandidates.set(requestId, {
+          url: parsed.toString(),
+          pageUrl: tab.url || parsed.toString(),
+          mimeType: resp.mimeType || resp.headers?.['content-type'] || resp.headers?.['Content-Type'] || 'application/octet-stream',
+          cdpResourceType: String(params.type || pending.type || 'Other'),
+          status: resp.status || 200,
+        });
+        if (tab.cdpAssetCandidates.size > 150) {
+          const oldest = tab.cdpAssetCandidates.keys().next().value;
+          if (oldest) tab.cdpAssetCandidates.delete(oldest);
+        }
+      }
 
       if (parsed && parsed.protocol === 'https:') {
         this.emit('cdp-network', {
@@ -716,6 +741,40 @@ export class ChromiumEngine extends EventEmitter {
         } satisfies NetworkLogEntry);
       }
       tab.cdpPendingRequests.delete(requestId);
+    });
+
+    cdp.on('Network.loadingFinished', (params: Record<string, unknown>) => {
+      const requestId = String(params.requestId || '');
+      if (!requestId) return;
+      const candidate = tab.cdpAssetCandidates.get(requestId);
+      if (!candidate) return;
+      tab.cdpAssetCandidates.delete(requestId);
+
+      const maxBytes = Math.min(5120, Math.max(64, this.scrapeConfig.maxAssetSizeKb || 2048)) * 1024;
+      const encodedLen = Number(params.encodedDataLength || 0);
+      if (encodedLen > maxBytes) return;
+
+      void tab.cdp
+        .send<{ body?: string; base64Encoded?: boolean }>('Network.getResponseBody', { requestId })
+        .then((bodyRes) => {
+          if (typeof bodyRes.body !== 'string') return;
+          const buf = bodyRes.base64Encoded
+            ? Buffer.from(bodyRes.body, 'base64')
+            : Buffer.from(bodyRes.body, 'utf8');
+          if (buf.length === 0 || buf.length > maxBytes) return;
+          this.emit('scraped-asset', {
+            url: candidate.url,
+            pageUrl: candidate.pageUrl,
+            mimeType: candidate.mimeType,
+            cdpResourceType: candidate.cdpResourceType,
+            data: buf,
+            source: 'cdp-network',
+            status: candidate.status,
+          });
+        })
+        .catch(() => {
+          // Body may already be evicted or unavailable for redirects/no-content responses
+        });
     });
 
     cdp.on('Network.webSocketCreated', (params: Record<string, unknown>) => {
@@ -1293,6 +1352,227 @@ export class ChromiumEngine extends EventEmitter {
       cookies,
       ...evaluated,
     };
+  }
+
+  public async collectPageAssetsAndResources(): Promise<{
+    pageUrl: string;
+    assets: Array<{
+      url: string;
+      pageUrl: string;
+      mimeType: string;
+      cdpResourceType?: string;
+      data: Buffer;
+      source: 'cdp-resource-tree' | 'dom-inline' | 'dom-snapshot';
+      suggestedName?: string;
+    }>;
+  }> {
+    const active = this.getActiveTab();
+    if (!active) {
+      return { pageUrl: 'about:blank', assets: [] };
+    }
+
+    const pageUrl = active.url || 'about:blank';
+    const maxBytes = Math.min(5120, Math.max(64, this.scrapeConfig.maxAssetSizeKb || 2048)) * 1024;
+    const collected: Array<{
+      url: string;
+      pageUrl: string;
+      mimeType: string;
+      cdpResourceType?: string;
+      data: Buffer;
+      source: 'cdp-resource-tree' | 'dom-inline' | 'dom-snapshot';
+      suggestedName?: string;
+    }> = [];
+
+    // 1. Collect loaded browser resources via CDP Page.getResourceTree + Page.getResourceContent
+    try {
+      interface CdpFrameTree {
+        frame: { id: string; url: string };
+        resources?: Array<{ url: string; type?: string; mimeType?: string; contentSize?: number }>;
+        childFrames?: CdpFrameTree[];
+      }
+      const treeRes = await active.cdp.send<{ frameTree?: CdpFrameTree }>('Page.getResourceTree');
+      const resourceTargets: Array<{ frameId: string; url: string; type: string; mimeType: string }> = [];
+
+      const walk = (node?: CdpFrameTree) => {
+        if (!node) return;
+        if (node.frame?.id && node.frame.url && !node.frame.url.startsWith('about:')) {
+          resourceTargets.push({
+            frameId: node.frame.id,
+            url: node.frame.url,
+            type: 'Document',
+            mimeType: 'text/html',
+          });
+        }
+        for (const r of node.resources || []) {
+          if (!r.url || r.url.startsWith('about:')) continue;
+          if (typeof r.contentSize === 'number' && r.contentSize > maxBytes) continue;
+          resourceTargets.push({
+            frameId: node.frame.id,
+            url: r.url,
+            type: r.type || 'Other',
+            mimeType: r.mimeType || 'application/octet-stream',
+          });
+        }
+        for (const child of node.childFrames || []) {
+          walk(child);
+        }
+      };
+
+      walk(treeRes.frameTree);
+
+      const seenResourceUrls = new Set<string>();
+      for (const item of resourceTargets.slice(0, 120)) {
+        if (seenResourceUrls.has(item.url)) continue;
+        seenResourceUrls.add(item.url);
+        try {
+          const contentRes = await active.cdp.send<{ content?: string; base64Encoded?: boolean }>(
+            'Page.getResourceContent',
+            { frameId: item.frameId, url: item.url },
+          );
+          if (typeof contentRes.content !== 'string') continue;
+          const data = contentRes.base64Encoded
+            ? Buffer.from(contentRes.content, 'base64')
+            : Buffer.from(contentRes.content, 'utf8');
+          if (data.length === 0 || data.length > maxBytes) continue;
+          collected.push({
+            url: item.url,
+            pageUrl,
+            mimeType: item.mimeType,
+            cdpResourceType: item.type,
+            data,
+            source: 'cdp-resource-tree',
+          });
+        } catch {
+          // Some resources may not have cached content in the renderer
+        }
+      }
+    } catch {
+      // Ignore CDP resource tree errors on restricted pages
+    }
+
+    // 2. Capture live rendered DOM HTML + inline stylesheets, scripts, SVGs, and embedded data-URI images
+    try {
+      const domRes = await active.cdp.send<{
+        result?: {
+          value?: {
+            pageUrl: string;
+            html: string;
+            inlineStyles: string[];
+            inlineScripts: string[];
+            inlineSvgs: string[];
+            dataUriImages: Array<{ src: string; alt?: string }>;
+          };
+        };
+      }>('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `(() => {
+          const html = document.documentElement ? '<!doctype html>\\n' + document.documentElement.outerHTML : '';
+          const inlineStyles = Array.from(document.querySelectorAll('style'))
+            .map((el) => (el.textContent || '').trim())
+            .filter((s) => s.length > 0)
+            .slice(0, 20);
+          const inlineScripts = Array.from(document.querySelectorAll('script:not([src])'))
+            .map((el) => (el.textContent || '').trim())
+            .filter((s) => s.length > 0)
+            .slice(0, 20);
+          const inlineSvgs = Array.from(document.querySelectorAll('svg'))
+            .map((el) => el.outerHTML || '')
+            .filter((s) => s.length > 0 && s.length <= 200000)
+            .slice(0, 25);
+          const dataUriImages = Array.from(document.querySelectorAll('img[src^="data:image/"]'))
+            .map((el) => ({ src: el.getAttribute('src') || '', alt: el.getAttribute('alt') || '' }))
+            .filter((i) => i.src.length > 24 && i.src.length <= 400000)
+            .slice(0, 20);
+          return { pageUrl: window.location.href, html, inlineStyles, inlineScripts, inlineSvgs, dataUriImages };
+        })()`,
+      });
+
+      const val = domRes.result?.value;
+      if (val) {
+        if (val.html) {
+          const htmlBuf = Buffer.from(val.html, 'utf8');
+          if (htmlBuf.length <= maxBytes) {
+            collected.push({
+              url: `${val.pageUrl || pageUrl}#rendered-dom`,
+              pageUrl: val.pageUrl || pageUrl,
+              mimeType: 'text/html',
+              cdpResourceType: 'Document',
+              data: htmlBuf,
+              source: 'dom-snapshot',
+              suggestedName: 'rendered-dom.html',
+            });
+          }
+        }
+        val.inlineStyles.forEach((css, idx) => {
+          const buf = Buffer.from(css, 'utf8');
+          if (buf.length > 0 && buf.length <= maxBytes) {
+            collected.push({
+              url: `${val.pageUrl || pageUrl}#inline-style-${idx + 1}`,
+              pageUrl: val.pageUrl || pageUrl,
+              mimeType: 'text/css',
+              cdpResourceType: 'Stylesheet',
+              data: buf,
+              source: 'dom-inline',
+              suggestedName: `inline-style-${idx + 1}.css`,
+            });
+          }
+        });
+        val.inlineScripts.forEach((js, idx) => {
+          const buf = Buffer.from(js, 'utf8');
+          if (buf.length > 0 && buf.length <= maxBytes) {
+            collected.push({
+              url: `${val.pageUrl || pageUrl}#inline-script-${idx + 1}`,
+              pageUrl: val.pageUrl || pageUrl,
+              mimeType: 'application/javascript',
+              cdpResourceType: 'Script',
+              data: buf,
+              source: 'dom-inline',
+              suggestedName: `inline-script-${idx + 1}.js`,
+            });
+          }
+        });
+        val.inlineSvgs.forEach((svg, idx) => {
+          const buf = Buffer.from(svg, 'utf8');
+          if (buf.length > 0 && buf.length <= maxBytes) {
+            collected.push({
+              url: `${val.pageUrl || pageUrl}#inline-svg-${idx + 1}`,
+              pageUrl: val.pageUrl || pageUrl,
+              mimeType: 'image/svg+xml',
+              cdpResourceType: 'Image',
+              data: buf,
+              source: 'dom-inline',
+              suggestedName: `inline-svg-${idx + 1}.svg`,
+            });
+          }
+        });
+        val.dataUriImages.forEach((img, idx) => {
+          const match = img.src.match(/^data:(image\/[a-zA-Z0-9.+-]+)(;base64)?,(.*)$/s);
+          if (!match) return;
+          const mime = match[1].toLowerCase();
+          const isB64 = Boolean(match[2]);
+          const payload = match[3];
+          try {
+            const buf = isB64 ? Buffer.from(payload, 'base64') : Buffer.from(decodeURIComponent(payload), 'utf8');
+            if (buf.length > 0 && buf.length <= maxBytes) {
+              collected.push({
+                url: `${val.pageUrl || pageUrl}#data-image-${idx + 1}`,
+                pageUrl: val.pageUrl || pageUrl,
+                mimeType: mime,
+                cdpResourceType: 'Image',
+                data: buf,
+                source: 'dom-inline',
+              });
+            }
+          } catch {
+            // Skip malformed data URI
+          }
+        });
+      }
+    } catch {
+      // Ignore DOM evaluation errors on restricted pages
+    }
+
+    return { pageUrl, assets: collected };
   }
 
   public async navigate(rawUrl: string): Promise<string> {
