@@ -96,9 +96,11 @@ export interface CustomHeader {
   enabled: boolean;
 }
 
+export type UpstreamProxyProtocol = 'http' | 'https' | 'socks4' | 'socks5';
+
 export interface UpstreamProxyConfig {
   enabled: boolean;
-  protocol: 'http' | 'https';
+  protocol: UpstreamProxyProtocol;
   host: string;
   port: number;
   username?: string;

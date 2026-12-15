@@ -61,7 +61,88 @@ export function normalizeNavigationUrl(
   }
 }
 
+export const SUPPORTED_UPSTREAM_PROXY_PROTOCOLS = ['http', 'https', 'socks4', 'socks5'] as const;
+
+export function normalizeUpstreamProxyProtocol(
+  raw?: string | null,
+): UpstreamProxyConfig['protocol'] {
+  const lower = String(raw || '').trim().toLowerCase();
+  if (lower === 'https' || lower === 'socks4' || lower === 'socks5' || lower === 'http') {
+    return lower;
+  }
+  if (lower === 'socks4a') return 'socks4';
+  if (lower === 'socks5h' || lower === 'socks') return 'socks5';
+  return 'http';
+}
+
+export function parseUpstreamProxyUrl(raw: string): {
+  valid: boolean;
+  config?: Omit<UpstreamProxyConfig, 'enabled'>;
+  error?: string;
+} {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    return { valid: false, error: 'Enter a proxy URL (e.g. socks5://user:pass@host:1080).' };
+  }
+  const withScheme = /^[a-z0-9+.-]+:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  const schemeMatch = withScheme.match(/^([a-z0-9+.-]+):\/\//i);
+  const rawScheme = (schemeMatch?.[1] || '').toLowerCase();
+  const allowedSchemes = new Set(['http', 'https', 'socks4', 'socks4a', 'socks5', 'socks5h', 'socks']);
+  if (!allowedSchemes.has(rawScheme)) {
+    return { valid: false, error: 'Supported proxy schemes: http://, https://, socks4://, socks5://' };
+  }
+  const protocol = normalizeUpstreamProxyProtocol(rawScheme);
+
+  try {
+    // Parse authority using http:// substitute since Node/browser URL may treat socks* as opaque
+    const normalizedForUrl = withScheme.replace(/^[a-z0-9+.-]+:\/\//i, 'http://');
+    const parsed = new URL(normalizedForUrl);
+    const host = parsed.hostname;
+    const defaultPort = protocol === 'https' ? 8443 : protocol === 'http' ? 8080 : 1080;
+    const port = parsed.port ? Number(parsed.port) : defaultPort;
+    const username = parsed.username ? decodeURIComponent(parsed.username) : '';
+    const password = parsed.password ? decodeURIComponent(parsed.password) : '';
+
+    const candidate: UpstreamProxyConfig = {
+      enabled: true,
+      protocol,
+      host,
+      port,
+      username,
+      password,
+    };
+    const check = validateUpstreamProxy(candidate);
+    if (!check.valid) {
+      return { valid: false, error: check.error };
+    }
+    return {
+      valid: true,
+      config: {
+        protocol,
+        host,
+        port,
+        username,
+        password,
+      },
+    };
+  } catch {
+    return { valid: false, error: 'Malformed proxy URL. Use scheme://[user:pass@]host:port' };
+  }
+}
+
 export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boolean; error?: string } {
+  const rawProto = String(config.protocol || 'http').trim().toLowerCase();
+  if (
+    rawProto !== 'http' &&
+    rawProto !== 'https' &&
+    rawProto !== 'socks4' &&
+    rawProto !== 'socks5'
+  ) {
+    return {
+      valid: false,
+      error: 'Upstream proxy protocol must be http, https, socks4, or socks5.',
+    };
+  }
   if (!config.enabled) {
     return { valid: true };
   }
@@ -69,7 +150,12 @@ export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boo
   if (!host) {
     return { valid: false, error: 'Upstream proxy host is required when enabled.' };
   }
-  if (host === '169.254.169.254' || host === 'metadata.google.internal') {
+  if (
+    host === '169.254.169.254' ||
+    host === 'metadata.google.internal' ||
+    host === '[fd00:ec2::254]' ||
+    host === 'fd00:ec2::254'
+  ) {
     return { valid: false, error: 'Blocked metadata address for upstream proxy.' };
   }
   if (!/^[a-z0-9.-]+$/.test(host) && !/^\[[0-9a-f:]+\]$/.test(host)) {
@@ -78,6 +164,21 @@ export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boo
   const port = Number(config.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return { valid: false, error: 'Upstream proxy port must be between 1 and 65535.' };
+  }
+  if (config.username && /[\r\n\0]/.test(config.username)) {
+    return { valid: false, error: 'Proxy username cannot contain newline or null characters.' };
+  }
+  if (config.password && /[\r\n\0]/.test(config.password)) {
+    return { valid: false, error: 'Proxy password cannot contain newline or null characters.' };
+  }
+  if (rawProto === 'socks5') {
+    const enc = new TextEncoder();
+    if (config.username && enc.encode(config.username).length > 255) {
+      return { valid: false, error: 'SOCKS5 username cannot exceed 255 bytes.' };
+    }
+    if (config.password && enc.encode(config.password).length > 255) {
+      return { valid: false, error: 'SOCKS5 password cannot exceed 255 bytes.' };
+    }
   }
   return { valid: true };
 }

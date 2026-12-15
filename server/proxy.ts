@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import tls from 'node:tls';
 import {
   clampMockDelayMs,
   clampMockStatusCode,
@@ -11,9 +12,19 @@ import {
 } from '../src/shared/mockRules';
 import { injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
 import { applyProxyHeaderRules } from '../src/shared/proxyHeaders';
-import { applyPluginNetworkRules, buildProfileExtraHeaders, validateUpstreamProxy } from '../src/shared/rules';
+import {
+  applyPluginNetworkRules,
+  buildProfileExtraHeaders,
+  normalizeUpstreamProxyProtocol,
+  validateUpstreamProxy,
+} from '../src/shared/rules';
 import { buildNodeTlsOptions, getActiveCertificatePins } from '../src/shared/tls';
 import { createPinnedCheckServerIdentity } from './tlsPinning';
+import {
+  formatUpstreamProxyRouteLabel,
+  openUpstreamProxyTunnel,
+  probeUpstreamProxyProtocol,
+} from './upstreamProxy';
 import type {
   BrowserProfile,
   MockRule,
@@ -37,7 +48,6 @@ function sanitizeHeaders(raw: http.IncomingHttpHeaders | Record<string, string |
 
 const MAX_FORWARD_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_SNIPPET_CAPTURE_BYTES = 8192;
-const MAX_CONNECT_HANDSHAKE_BYTES = 16384;
 
 export function parseConnectTarget(rawTarget: string): { host: string; port: number } | null {
   const trimmed = rawTarget.trim();
@@ -294,14 +304,25 @@ export class MiddlemanProxyServer extends EventEmitter {
 
       const upstream = profile.upstreamProxy;
       const useUpstream = upstream.enabled && validateUpstreamProxy(upstream).valid;
+      const upstreamProtocol = normalizeUpstreamProxyProtocol(upstream.protocol);
+      const routeBase = useUpstream
+        ? `Middleman -> ${formatUpstreamProxyRouteLabel(upstream)}`
+        : 'Middleman Direct';
 
       const forwardHeaders: Record<string, string> = { ...ruleOutcome.headers };
-      let targetHostname = parsedUrl.hostname;
-      let targetPort = parsedUrl.port ? Number(parsedUrl.port) : parsedUrl.protocol === 'https:' ? 443 : 80;
-      let requestPath = parsedUrl.pathname + parsedUrl.search;
-      const isHttpsTarget = !useUpstream && parsedUrl.protocol === 'https:';
+      const destHostname = parsedUrl.hostname;
+      const destPort = parsedUrl.port ? Number(parsedUrl.port) : parsedUrl.protocol === 'https:' ? 443 : 80;
+      const destPath = parsedUrl.pathname + parsedUrl.search;
+      const isHttpsTarget = parsedUrl.protocol === 'https:';
+      const useTunnelForHttp =
+        useUpstream &&
+        (upstreamProtocol === 'socks4' || upstreamProtocol === 'socks5' || isHttpsTarget);
 
-      if (useUpstream) {
+      let targetHostname = destHostname;
+      let targetPort = destPort;
+      let requestPath = destPath;
+
+      if (useUpstream && !useTunnelForHttp) {
         targetHostname = upstream.host;
         targetPort = upstream.port;
         requestPath = parsedUrl.toString();
@@ -315,51 +336,120 @@ export class MiddlemanProxyServer extends EventEmitter {
       const tlsOpts = isHttpsTarget ? buildNodeTlsOptions(profile.tlsFingerprint) : null;
       const activePins = isHttpsTarget ? getActiveCertificatePins(profile.tlsFingerprint) : [];
       const pinTags: string[] = [];
-      const needsCustomHttpsAgent =
-        isHttpsTarget && Boolean((tlsOpts && (tlsOpts.ciphers || tlsOpts.minVersion)) || activePins.length > 0);
-      const customHttpsAgent = needsCustomHttpsAgent
-        ? new https.Agent({
-            keepAlive: false,
-            rejectUnauthorized: true,
-            minVersion: tlsOpts?.minVersion,
-            maxVersion: tlsOpts?.maxVersion,
-            ciphers: tlsOpts?.ciphers,
-            ecdhCurve: tlsOpts?.ecdhCurve,
-            sigalgs: tlsOpts?.sigalgs,
-            ALPNProtocols: tlsOpts?.ALPNProtocols,
-            ...(activePins.length > 0
-              ? {
-                  checkServerIdentity: createPinnedCheckServerIdentity(activePins, (evaluation) => {
-                    if (evaluation.status === 'matched') {
-                      pinTags.push(`TLS-Pin:Matched(${evaluation.hostPattern})`);
-                    } else if (evaluation.status === 'mismatch-report-only') {
-                      pinTags.push(`TLS-Pin:ReportMismatch(${evaluation.hostPattern})`);
-                    } else if (evaluation.status === 'mismatch-enforced') {
-                      pinTags.push(`TLS-Pin:Blocked(${evaluation.hostPattern})`);
-                    }
-                  }),
-                }
-              : {}),
-          })
-        : undefined;
+      const pinCheckIdentity =
+        activePins.length > 0
+          ? createPinnedCheckServerIdentity(activePins, (evaluation) => {
+              if (evaluation.status === 'matched') {
+                pinTags.push(`TLS-Pin:Matched(${evaluation.hostPattern})`);
+              } else if (evaluation.status === 'mismatch-report-only') {
+                pinTags.push(`TLS-Pin:ReportMismatch(${evaluation.hostPattern})`);
+              } else if (evaluation.status === 'mismatch-enforced') {
+                pinTags.push(`TLS-Pin:Blocked(${evaluation.hostPattern})`);
+              }
+            })
+          : undefined;
 
-      const cleanupAgent = () => {
-        if (customHttpsAgent) {
-          customHttpsAgent.destroy();
+      const emitUpstreamError = (err: Error) => {
+        if (!clientRes.headersSent && !clientRes.destroyed) {
+          clientRes.writeHead(502, { 'Content-Type': 'application/json' });
+          clientRes.end(JSON.stringify({ error: `Proxy upstream error: ${err.message}` }));
         }
+        this.emit('traffic', {
+          id,
+          timestamp: new Date().toISOString(),
+          method: clientReq.method || 'GET',
+          url: parsedUrl.toString(),
+          host: parsedUrl.host,
+          path: destPath,
+          status: 502,
+          statusText: 'Bad Gateway',
+          type: 'http',
+          source: 'proxy',
+          route: `${routeBase} (Failed)`,
+          durationMs: Date.now() - startMs,
+          sizeBytes: 0,
+          requestHeaders: safeLoggedHeaders,
+          responseHeaders: {},
+          responseBodySnippet: err.message,
+          pluginTags: [...ruleOutcome.tags, ...pinTags],
+        } satisfies NetworkLogEntry);
       };
 
-      const transport = isHttpsTarget ? https : http;
-      const upstreamReq = transport.request(
-        {
+      const dispatchUpstreamRequest = (tunnelSocket?: net.Socket) => {
+        const useHttpsTransport = useTunnelForHttp
+          ? isHttpsTarget
+          : useUpstream
+            ? upstreamProtocol === 'https'
+            : isHttpsTarget;
+
+        let customHttpsAgent: https.Agent | undefined;
+        let tunneledConnSocket: net.Socket | undefined;
+
+        if (tunnelSocket) {
+          if (isHttpsTarget) {
+            tunneledConnSocket = tls.connect({
+              socket: tunnelSocket,
+              servername: net.isIP(destHostname) ? undefined : destHostname,
+              rejectUnauthorized: true,
+              minVersion: tlsOpts?.minVersion,
+              maxVersion: tlsOpts?.maxVersion,
+              ciphers: tlsOpts?.ciphers,
+              ecdhCurve: tlsOpts?.ecdhCurve,
+              sigalgs: tlsOpts?.sigalgs,
+              ALPNProtocols: tlsOpts?.ALPNProtocols,
+              ...(pinCheckIdentity ? { checkServerIdentity: pinCheckIdentity } : {}),
+            });
+          } else {
+            tunneledConnSocket = tunnelSocket;
+          }
+        } else if (useHttpsTransport) {
+          const needsCustomAgent =
+            (!useUpstream && Boolean((tlsOpts && (tlsOpts.ciphers || tlsOpts.minVersion)) || activePins.length > 0)) ||
+            (useUpstream && upstreamProtocol === 'https');
+          if (needsCustomAgent) {
+            customHttpsAgent = new https.Agent({
+              keepAlive: false,
+              rejectUnauthorized: true,
+              ...(!useUpstream
+                ? {
+                    minVersion: tlsOpts?.minVersion,
+                    maxVersion: tlsOpts?.maxVersion,
+                    ciphers: tlsOpts?.ciphers,
+                    ecdhCurve: tlsOpts?.ecdhCurve,
+                    sigalgs: tlsOpts?.sigalgs,
+                    ALPNProtocols: tlsOpts?.ALPNProtocols,
+                    ...(pinCheckIdentity ? { checkServerIdentity: pinCheckIdentity } : {}),
+                  }
+                : {}),
+            });
+          }
+        }
+
+        const cleanupAgent = () => {
+          if (customHttpsAgent) customHttpsAgent.destroy();
+          if (tunneledConnSocket && !tunneledConnSocket.destroyed) {
+            tunneledConnSocket.destroy();
+          }
+        };
+
+        const transport = useHttpsTransport ? https : http;
+        const reqOptions: http.RequestOptions = {
           hostname: targetHostname,
           port: targetPort,
           method: clientReq.method,
           path: requestPath,
           headers: forwardHeaders,
-          ...(customHttpsAgent ? { agent: customHttpsAgent } : {}),
-        },
-        (upstreamRes) => {
+          ...(tunneledConnSocket
+            ? {
+                agent: false,
+                createConnection: () => tunneledConnSocket!,
+              }
+            : customHttpsAgent
+              ? { agent: customHttpsAgent }
+              : {}),
+        };
+
+        const upstreamReq = transport.request(reqOptions, (upstreamRes) => {
           const respHeaders = sanitizeHeaders(upstreamRes.headers);
           if (ruleOutcome.tags.length > 0) {
             respHeaders['x-prism-tags'] = ruleOutcome.tags.join(', ');
@@ -392,7 +482,7 @@ export class MiddlemanProxyServer extends EventEmitter {
           });
 
           upstreamRes.on('end', () => {
-            cleanupAgent();
+            if (customHttpsAgent) customHttpsAgent.destroy();
             if (!clientRes.writableEnded && !clientRes.destroyed) {
               clientRes.end();
             }
@@ -408,12 +498,12 @@ export class MiddlemanProxyServer extends EventEmitter {
               method: clientReq.method || 'GET',
               url: parsedUrl.toString(),
               host: parsedUrl.host,
-              path: parsedUrl.pathname + parsedUrl.search,
+              path: destPath,
               status: upstreamRes.statusCode || 200,
               statusText: upstreamRes.statusMessage || 'OK',
               type: 'http',
               source: 'proxy',
-              route: useUpstream ? `Middleman -> ${upstream.host}:${upstream.port}` : 'Middleman Direct',
+              route: routeBase,
               durationMs: Date.now() - startMs,
               sizeBytes: totalBytes,
               requestHeaders: safeLoggedHeaders,
@@ -423,47 +513,44 @@ export class MiddlemanProxyServer extends EventEmitter {
               pluginTags: [...ruleOutcome.tags, ...pinTags],
             } satisfies NetworkLogEntry);
           });
-        },
-      );
+        });
 
-      clientRes.once('close', () => {
-        if (!clientRes.writableEnded) {
-          upstreamReq.destroy();
+        clientRes.once('close', () => {
+          if (!clientRes.writableEnded) {
+            upstreamReq.destroy();
+            cleanupAgent();
+          }
+        });
+
+        upstreamReq.on('error', (err) => {
           cleanupAgent();
-        }
-      });
+          emitUpstreamError(err);
+        });
 
-      upstreamReq.on('error', (err) => {
-        cleanupAgent();
-        if (!clientRes.headersSent && !clientRes.destroyed) {
-          clientRes.writeHead(502, { 'Content-Type': 'application/json' });
-          clientRes.end(JSON.stringify({ error: `Proxy upstream error: ${err.message}` }));
+        if (reqBody.length > 0) {
+          upstreamReq.write(reqBody);
         }
-        this.emit('traffic', {
-          id,
-          timestamp: new Date().toISOString(),
-          method: clientReq.method || 'GET',
-          url: parsedUrl.toString(),
-          host: parsedUrl.host,
-          path: parsedUrl.pathname + parsedUrl.search,
-          status: 502,
-          statusText: 'Bad Gateway',
-          type: 'http',
-          source: 'proxy',
-          route: useUpstream ? `Middleman -> ${upstream.host}:${upstream.port} (Failed)` : 'Middleman Direct (Failed)',
-          durationMs: Date.now() - startMs,
-          sizeBytes: 0,
-          requestHeaders: safeLoggedHeaders,
-          responseHeaders: {},
-          responseBodySnippet: err.message,
-          pluginTags: [...ruleOutcome.tags, ...pinTags],
-        } satisfies NetworkLogEntry);
-      });
+        upstreamReq.end();
+      };
 
-      if (reqBody.length > 0) {
-        upstreamReq.write(reqBody);
+      if (useTunnelForHttp) {
+        void openUpstreamProxyTunnel(upstream, destHostname, destPort)
+          .then(({ socket, leftover }) => {
+            if (clientRes.destroyed) {
+              socket.destroy();
+              return;
+            }
+            if (leftover.length > 0) {
+              socket.unshift(leftover);
+            }
+            dispatchUpstreamRequest(socket);
+          })
+          .catch((err) => {
+            emitUpstreamError(err instanceof Error ? err : new Error(String(err)));
+          });
+      } else {
+        dispatchUpstreamRequest();
       }
-      upstreamReq.end();
     });
   }
 
@@ -510,65 +597,10 @@ export class MiddlemanProxyServer extends EventEmitter {
 
     const upstream = profile.upstreamProxy;
     const useUpstream = upstream.enabled && validateUpstreamProxy(upstream).valid;
+    const routeLabel = useUpstream
+      ? `Middleman -> ${formatUpstreamProxyRouteLabel(upstream)}`
+      : 'Middleman Tunnel';
     let totalBytes = 0;
-
-    const connectHost = useUpstream ? upstream.host : targetHost;
-    const connectPort = useUpstream ? upstream.port : targetPort;
-
-    const serverSocket = net.connect(connectPort, connectHost, () => {
-      if (useUpstream) {
-        let connectReq = `CONNECT ${targetHost}:${targetPort} HTTP/1.1\r\nHost: ${targetHost}:${targetPort}\r\n`;
-        if (upstream.username) {
-          const auth = Buffer.from(`${upstream.username}:${upstream.password || ''}`).toString('base64');
-          connectReq += `Proxy-Authorization: Basic ${auth}\r\n`;
-        }
-        connectReq += '\r\n';
-        serverSocket.write(connectReq);
-      } else {
-        clientSocket.write('HTTP/1.1 200 Connection Established\r\nProxy-Agent: PrismQA-Middleman\r\n\r\n');
-        if (head.length > 0) serverSocket.write(head);
-        serverSocket.pipe(clientSocket);
-        clientSocket.pipe(serverSocket);
-      }
-    });
-
-    if (useUpstream) {
-      let handshakeBuf = Buffer.alloc(0);
-      const onHandshakeData = (chunk: Buffer) => {
-        handshakeBuf = Buffer.concat([handshakeBuf, chunk]);
-        const headerEnd = handshakeBuf.indexOf('\r\n\r\n');
-        if (headerEnd === -1) {
-          if (handshakeBuf.length > MAX_CONNECT_HANDSHAKE_BYTES) {
-            serverSocket.off('data', onHandshakeData);
-            clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
-            clientSocket.destroy();
-            serverSocket.destroy();
-          }
-          return;
-        }
-
-        serverSocket.off('data', onHandshakeData);
-        const headerText = handshakeBuf.subarray(0, headerEnd).toString('utf8');
-        const statusLine = headerText.split('\r\n', 1)[0] || '';
-        if (/^HTTP\/\d\.\d\s+200\b/i.test(statusLine)) {
-          clientSocket.write('HTTP/1.1 200 Connection Established\r\nProxy-Agent: PrismQA-Middleman\r\n\r\n');
-          const remaining = handshakeBuf.subarray(headerEnd + 4);
-          if (remaining.length > 0) clientSocket.write(remaining);
-          if (head.length > 0) serverSocket.write(head);
-          serverSocket.pipe(clientSocket);
-          clientSocket.pipe(serverSocket);
-        } else {
-          clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
-          clientSocket.destroy();
-          serverSocket.destroy();
-        }
-      };
-      serverSocket.on('data', onHandshakeData);
-    }
-
-    serverSocket.on('data', (chunk: Buffer) => {
-      totalBytes += chunk.length;
-    });
 
     let logged = false;
     const finalizeLog = (status: number, statusText: string) => {
@@ -585,26 +617,77 @@ export class MiddlemanProxyServer extends EventEmitter {
         statusText,
         type: 'connect',
         source: 'proxy',
-        route: useUpstream ? `Middleman -> ${upstream.host}:${upstream.port}` : 'Middleman Tunnel',
+        route: routeLabel,
         durationMs: Date.now() - startMs,
         sizeBytes: totalBytes,
-        requestHeaders: sanitizeHeaders(req.headers),
+        requestHeaders: redactAuthorizationHeaders(sanitizeHeaders(req.headers)),
         responseHeaders: { 'proxy-agent': 'PrismQA-Middleman' },
         pluginTags: ruleOutcome.tags,
       } satisfies NetworkLogEntry);
     };
 
-    serverSocket.on('close', () => {
-      finalizeLog(200, 'Tunnel Closed');
-      if (!clientSocket.destroyed) clientSocket.destroy();
-    });
-    clientSocket.on('close', () => {
-      finalizeLog(200, 'Tunnel Closed');
-      if (!serverSocket.destroyed) serverSocket.destroy();
+    const bindTunnel = (serverSocket: net.Socket, leftover?: Buffer) => {
+      if (clientSocket.destroyed) {
+        serverSocket.destroy();
+        return;
+      }
+
+      serverSocket.on('data', (chunk: Buffer) => {
+        totalBytes += chunk.length;
+      });
+      serverSocket.on('close', () => {
+        finalizeLog(200, 'Tunnel Closed');
+        if (!clientSocket.destroyed) clientSocket.destroy();
+      });
+      clientSocket.on('close', () => {
+        finalizeLog(200, 'Tunnel Closed');
+        if (!serverSocket.destroyed) serverSocket.destroy();
+      });
+      serverSocket.on('error', (err) => {
+        finalizeLog(502, err.message);
+        if (!clientSocket.destroyed) clientSocket.destroy();
+      });
+      clientSocket.on('error', () => {
+        if (!serverSocket.destroyed) serverSocket.destroy();
+      });
+
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\nProxy-Agent: PrismQA-Middleman\r\n\r\n');
+      if (leftover && leftover.length > 0) {
+        totalBytes += leftover.length;
+        clientSocket.write(leftover);
+      }
+      if (head.length > 0) {
+        serverSocket.write(head);
+      }
+      serverSocket.pipe(clientSocket);
+      clientSocket.pipe(serverSocket);
+    };
+
+    if (useUpstream) {
+      void openUpstreamProxyTunnel(upstream, targetHost, targetPort)
+        .then(({ socket, leftover }) => {
+          bindTunnel(socket, leftover);
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          finalizeLog(502, msg);
+          if (!clientSocket.destroyed) {
+            clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+            clientSocket.destroy();
+          }
+        });
+      return;
+    }
+
+    const serverSocket = net.connect(targetPort, targetHost, () => {
+      bindTunnel(serverSocket);
     });
     serverSocket.on('error', (err) => {
       finalizeLog(502, err.message);
-      if (!clientSocket.destroyed) clientSocket.destroy();
+      if (!clientSocket.destroyed) {
+        clientSocket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+        clientSocket.destroy();
+      }
     });
     clientSocket.on('error', () => {
       if (!serverSocket.destroyed) serverSocket.destroy();
@@ -617,30 +700,5 @@ export async function testUpstreamProxyConnectivity(config: UpstreamProxyConfig)
   latencyMs: number;
   message: string;
 }> {
-  const check = validateUpstreamProxy(config);
-  if (!check.valid) {
-    return { ok: false, latencyMs: 0, message: check.error || 'Invalid configuration' };
-  }
-  if (!config.enabled) {
-    return { ok: true, latencyMs: 0, message: 'Direct middleman routing is active (upstream proxy disabled).' };
-  }
-  const start = Date.now();
-  return new Promise((resolve) => {
-    const socket = net.connect({ host: config.host, port: config.port, timeout: 4000 }, () => {
-      const latencyMs = Date.now() - start;
-      socket.destroy();
-      resolve({
-        ok: true,
-        latencyMs,
-        message: `Connected to upstream proxy ${config.host}:${config.port} in ${latencyMs}ms.`,
-      });
-    });
-    socket.on('timeout', () => {
-      socket.destroy();
-      resolve({ ok: false, latencyMs: Date.now() - start, message: 'Connection timed out after 4000ms.' });
-    });
-    socket.on('error', (err) => {
-      resolve({ ok: false, latencyMs: Date.now() - start, message: `Connection failed: ${err.message}` });
-    });
-  });
+  return probeUpstreamProxyProtocol(config);
 }

@@ -7,6 +7,12 @@ import { clampMockDelayMs, clampMockStatusCode, validateMockRulePattern } from '
 import { validateProxyHeaderRule } from '../../src/shared/proxyHeaders';
 import { shouldScrapeUrl } from '../../src/shared/rules';
 import { normalizeScrapeConfig } from '../../src/shared/scrapeAssets';
+import {
+  buildDirMapJsonReport,
+  buildDirMapTextReport,
+  buildScrapeDirectoryMap,
+  type DirMapViewMode,
+} from '../../src/shared/scrapeDirMap';
 import { sanitizeCertificatePins } from '../../src/shared/tls';
 import type {
   ChromiumExtension,
@@ -184,6 +190,77 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
       );
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to build scrape ZIP archive' });
+    }
+  });
+
+  app.get('/api/scrape/dirmap/export', (req, res) => {
+    try {
+      const cfg = normalizeScrapeConfig(getScrapeConfig());
+      const rawFormat = String(req.query.format || 'json').trim().toLowerCase();
+      const format = rawFormat === 'txt' || rawFormat === 'text' ? 'txt' : 'json';
+      const rawMode = String(req.query.mode || 'archive').trim().toLowerCase();
+      const viewMode: DirMapViewMode =
+        rawMode === 'parent-child' || rawMode === 'by-page' ? rawMode : 'archive';
+      const searchQuery = typeof req.query.search === 'string' ? req.query.search.slice(0, 200) : '';
+      const parseFlag = (v: unknown) => v !== '0' && v !== 'false';
+      const zipOptions: ScrapeZipExportOptions = {
+        includeAssets: parseFlag(req.query.assets),
+        includeNetwork: parseFlag(req.query.network),
+        includeStorage: parseFlag(req.query.storage),
+        includeMessaging: parseFlag(req.query.messaging),
+        includeScripts: parseFlag(req.query.scripts),
+        includeLogFile: parseFlag(req.query.logFile),
+      };
+
+      const logMeta = scrapeLogger.readExternalLogTail(cfg.logFileName, 1024);
+      const dirMap = buildScrapeDirectoryMap({
+        scrapedAssets: scrapeLogger.scrapedAssets,
+        scrapedNetwork: scrapeLogger.scrapedNetwork,
+        storageChanges: scrapeLogger.storageChanges,
+        messagingRecords: scrapeLogger.messagingRecords,
+        scriptEventsCount: scrapeLogger.scriptEvents.length,
+        logFileName: cfg.logFileName,
+        logFileSizeBytes: logMeta.sizeBytes,
+        zipOptions,
+        viewMode,
+        searchQuery,
+      });
+
+      const exportedAt = new Date().toISOString();
+      const stamp = exportedAt.replace(/[:.]/g, '-').slice(0, 19);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (format === 'txt') {
+        const textReport = buildDirMapTextReport(dirMap, {
+          viewMode,
+          logFileName: cfg.logFileName,
+          zipOptions,
+          searchQuery,
+          exportedAt,
+        });
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="prismqa-dirmap-${viewMode}-${stamp}.txt"`,
+        );
+        res.send(textReport);
+      } else {
+        const jsonReport = buildDirMapJsonReport(dirMap, {
+          viewMode,
+          logFileName: cfg.logFileName,
+          zipOptions,
+          searchQuery,
+          exportedAt,
+        });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="prismqa-dirmap-${viewMode}-${stamp}.json"`,
+        );
+        res.send(JSON.stringify(jsonReport, null, 2));
+      }
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to export directory map report' });
     }
   });
 

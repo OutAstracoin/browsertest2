@@ -736,7 +736,7 @@ export class ChromiumEngine extends EventEmitter {
           route: mockOverride
             ? `Mock Rule · ${mockOverride.ruleName}`
             : this.activeProfile.upstreamProxy.enabled
-              ? `Middleman Tunnel -> ${this.activeProfile.upstreamProxy.host}`
+              ? `Middleman Tunnel -> ${this.activeProfile.upstreamProxy.protocol || 'http'}://${this.activeProfile.upstreamProxy.host}:${this.activeProfile.upstreamProxy.port}`
               : 'Middleman Tunnel (Decrypted via CDP)',
           durationMs: Date.now() - pending.startMs,
           sizeBytes: resp.encodedDataLength || 0,

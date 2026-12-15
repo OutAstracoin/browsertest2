@@ -855,7 +855,7 @@ export default function App() {
                 proxyPort={proxyPort}
                 upstreamLabel={
                   activeProfile.upstreamProxy.enabled
-                    ? `Upstream ${activeProfile.upstreamProxy.host}:${activeProfile.upstreamProxy.port}`
+                    ? `Upstream ${activeProfile.upstreamProxy.protocol || 'http'}://${activeProfile.upstreamProxy.host}:${activeProfile.upstreamProxy.port}`
                     : 'Direct Route'
                 }
                 interceptorConfig={interceptorConfig}

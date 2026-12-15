@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Camera,
@@ -6,6 +6,7 @@ import {
   Eye,
   FileCode2,
   FolderArchive,
+  FolderTree,
   Image as ImageIcon,
   Layers,
   Plus,
@@ -14,6 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { ScrapeDirectoryMap } from './ScrapeDirectoryMap';
 import {
   ALL_ASSET_CATEGORIES,
   formatMaxAssetSizeMb,
@@ -68,7 +70,7 @@ interface ScraperPanelProps {
   ) => Promise<void>;
 }
 
-type ScrapeSubTab = 'assets' | 'network' | 'storage' | 'messaging' | 'logfile';
+type ScrapeSubTab = 'assets' | 'dirmap' | 'network' | 'storage' | 'messaging' | 'logfile';
 
 const CATEGORY_LABELS: Record<ScrapedAssetCategory, string> = {
   document: 'HTML / Docs',
@@ -159,6 +161,8 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   const [busyAssets, setBusyAssets] = useState(false);
   const [busyZip, setBusyZip] = useState(false);
 
+  const tabsSectionRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     const norm = normalizeScrapeConfig(scrapeConfig);
     setDraft(norm);
@@ -167,10 +171,26 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   }, [scrapeConfig]);
 
   useEffect(() => {
-    if (subTab === 'logfile') {
+    if (subTab === 'logfile' || subTab === 'dirmap') {
       void onFetchLogFile().then(setLogFileState).catch(() => {});
     }
   }, [subTab, onFetchLogFile]);
+
+  const combinedBundleEntryCount = useMemo(() => {
+    let count = 2; // manifest.json + README.txt
+    if (zipOptions.includeAssets) count += scrapedAssets.length + 1; // assets + data/assets-index.json
+    if (zipOptions.includeNetwork) count += 1;
+    if (zipOptions.includeStorage) count += 1;
+    if (zipOptions.includeMessaging) count += 1;
+    if (zipOptions.includeScripts) count += 1;
+    if (zipOptions.includeLogFile) count += 1;
+    return count;
+  }, [scrapedAssets.length, zipOptions]);
+
+  const handleOpenDirectoryMap = () => {
+    setSubTab('dirmap');
+    tabsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
 
   const totalAssetBytes = useMemo(
     () => scrapedAssets.reduce((sum, asset) => sum + asset.sizeBytes, 0),
@@ -297,7 +317,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
         skippedCount: res.skippedCount,
       });
       setLogFileState(res.logFile);
-      setSubTab('assets');
+      setSubTab((prev) => (prev === 'dirmap' ? 'dirmap' : 'assets'));
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Failed to scrape page assets and resources.');
     } finally {
@@ -678,16 +698,27 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={busyZip}
-            data-testid="download-zip-bundle-btn"
-            onClick={() => void handleTriggerZipExport()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{busyZip ? 'Generating Archive...' : 'Download Complete Scrape (.zip)'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="open-dirmap-from-zip-btn"
+              onClick={handleOpenDirectoryMap}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] text-[var(--ink)] text-xs font-semibold whitespace-nowrap"
+            >
+              <FolderTree className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>View Dir Map ({combinedBundleEntryCount})</span>
+            </button>
+            <button
+              type="button"
+              disabled={busyZip}
+              data-testid="download-zip-bundle-btn"
+              onClick={() => void handleTriggerZipExport()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{busyZip ? 'Generating Archive...' : 'Download Complete Scrape (.zip)'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-xs">
@@ -753,7 +784,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             <span className="font-bold text-[var(--ink)]">Last On-Demand Page Asset Scrape:</span>{' '}
             <span className="font-mono text-[var(--ink-muted)] break-all">{lastAssetScrape.pageUrl}</span>
           </div>
-          <div className="flex items-center gap-4 font-mono tabular-nums">
+          <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
             <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
               Captured: {lastAssetScrape.capturedCount}
             </span>
@@ -761,6 +792,14 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             <span className="text-[var(--ink)] font-semibold">
               Buffered Total: {scrapedAssets.length} ({formatBytes(totalAssetBytes)})
             </span>
+            <button
+              type="button"
+              onClick={handleOpenDirectoryMap}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] hover:border-[var(--accent)] text-[var(--ink)] font-sans text-xs font-semibold whitespace-nowrap"
+            >
+              <FolderTree className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Inspect Dir Map</span>
+            </button>
           </div>
         </section>
       )}
@@ -805,13 +844,17 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
         </section>
       )}
 
-      {/* Scraped Telemetry & Assets Tables */}
-      <section className="border border-[var(--border)] rounded-[2px] bg-white dark:bg-slate-900 overflow-hidden">
+      {/* Scraped Telemetry, Directory Map & Assets Tables */}
+      <section
+        ref={tabsSectionRef}
+        className="border border-[var(--border)] rounded-[2px] bg-white dark:bg-slate-900 overflow-hidden"
+      >
         <div className="border-b border-[var(--border)] bg-[var(--surface-deep)]/70 px-3 py-2 flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-center gap-1 overflow-x-auto">
             {(
               [
                 ['assets', `Assets & Resources (${scrapedAssets.length})`],
+                ['dirmap', `Directory Map (${combinedBundleEntryCount})`],
                 ['network', `HTTP Payloads (${scrapedNetwork.length})`],
                 ['storage', `Storage & Workers (${storageChanges.length})`],
                 ['messaging', `WebSockets & Messaging (${messagingRecords.length})`],
@@ -834,6 +877,23 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             ))}
           </div>
         </div>
+
+        {subTab === 'dirmap' && (
+          <ScrapeDirectoryMap
+            scrapedAssets={scrapedAssets}
+            scrapedNetwork={scrapedNetwork}
+            storageChanges={storageChanges}
+            messagingRecords={messagingRecords}
+            scriptEventsCount={scriptEventsCount}
+            logFileName={draft.logFileName}
+            logFileContent={logFileState?.content}
+            logFileSizeBytes={logFileState?.sizeBytes ?? 0}
+            zipOptions={zipOptions}
+            onDeleteAsset={onDeleteAsset}
+            onScrapeAssets={handleTriggerAssetScrape}
+            busyAssets={busyAssets}
+          />
+        )}
 
         {subTab === 'assets' && (
           <div className="divide-y divide-[var(--border)]">
