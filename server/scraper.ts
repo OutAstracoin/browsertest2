@@ -10,6 +10,7 @@ import {
   isTextMimeType,
   normalizeMimeType,
   normalizeScrapeConfig,
+  resolveMaxAssetSizeBytes,
   shouldCaptureAsset,
 } from '../src/shared/scrapeAssets';
 import type {
@@ -24,7 +25,8 @@ import type {
 import { buildZipArchive, type ZipInputEntry } from './zipBuilder';
 
 const MAX_SCRAPED_ASSETS = 200;
-const MAX_TOTAL_ASSET_BYTES = 40 * 1024 * 1024; // 40 MB memory cap
+const BASE_TOTAL_ASSET_BYTES = 64 * 1024 * 1024; // 64 MB default memory budget
+const HARD_TOTAL_ASSET_BYTES = 512 * 1024 * 1024; // 512 MB hard ceiling when user sets large custom MB limits
 const MAX_LOG_FILE_ZIP_BYTES = 10 * 1024 * 1024; // 10 MB cap when embedding external log in ZIP
 
 export interface RawScrapedAssetInput {
@@ -212,10 +214,15 @@ export class ScrapeLogger {
       this.assetDedupeIndex.delete(dedupeKey);
     }
 
-    // Evict oldest entries if count or total byte budget is exceeded
+    // Evict oldest entries if count or dynamic total byte budget is exceeded
+    const perAssetMaxBytes = resolveMaxAssetSizeBytes(config);
+    const effectiveTotalBudget = Math.max(
+      BASE_TOTAL_ASSET_BYTES,
+      Math.min(HARD_TOTAL_ASSET_BYTES, perAssetMaxBytes * 4),
+    );
     while (
       this.scrapedAssets.length > 0 &&
-      (this.scrapedAssets.length >= MAX_SCRAPED_ASSETS || this.totalAssetBytes + data.length > MAX_TOTAL_ASSET_BYTES)
+      (this.scrapedAssets.length >= MAX_SCRAPED_ASSETS || this.totalAssetBytes + data.length > effectiveTotalBudget)
     ) {
       const oldest = this.scrapedAssets.pop();
       if (oldest) {

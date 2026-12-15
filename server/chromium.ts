@@ -19,6 +19,7 @@ import {
   normalizeNavigationUrl,
   shouldBlockScriptUrl,
 } from '../src/shared/rules';
+import { resolveMaxAssetSizeBytes } from '../src/shared/scrapeAssets';
 import { clampCpuThrottleRate, resolveCdpNetworkConditions } from '../src/shared/throttling';
 import type {
   BrowserProfile,
@@ -755,7 +756,7 @@ export class ChromiumEngine extends EventEmitter {
       if (!candidate) return;
       tab.cdpAssetCandidates.delete(requestId);
 
-      const maxBytes = Math.min(5120, Math.max(64, this.scrapeConfig.maxAssetSizeKb || 2048)) * 1024;
+      const maxBytes = resolveMaxAssetSizeBytes(this.scrapeConfig);
       const encodedLen = Number(params.encodedDataLength || 0);
       if (encodedLen > maxBytes) return;
 
@@ -1228,6 +1229,19 @@ export class ChromiumEngine extends EventEmitter {
     } catch {
       // Ignore if Fetch wasn't enabled
     }
+
+    // Keep CDP Network response body buffer large enough for the user's configured max-per-asset MB limit
+    try {
+      const configuredMaxBytes = resolveMaxAssetSizeBytes(this.scrapeConfig);
+      const maxResourceBufferSize = Math.min(256 * 1024 * 1024, Math.max(10 * 1024 * 1024, configuredMaxBytes));
+      const maxTotalBufferSize = Math.min(512 * 1024 * 1024, Math.max(50 * 1024 * 1024, maxResourceBufferSize * 2));
+      await tab.cdp.send('Network.enable', {
+        maxResourceBufferSize,
+        maxTotalBufferSize,
+      });
+    } catch {
+      // Ignore if tab is closing
+    }
   }
 
   public async setThrottling(throttling: ThrottlingConfig): Promise<void> {
@@ -1385,7 +1399,9 @@ export class ChromiumEngine extends EventEmitter {
     }
 
     const pageUrl = active.url || 'about:blank';
-    const maxBytes = Math.min(5120, Math.max(64, this.scrapeConfig.maxAssetSizeKb || 2048)) * 1024;
+    const maxBytes = resolveMaxAssetSizeBytes(this.scrapeConfig);
+    const maxSvgDomChars = Math.min(maxBytes, 20 * 1024 * 1024);
+    const maxDataUriChars = Math.min(Math.ceil(maxBytes * 1.4), 30 * 1024 * 1024);
     const collected: Array<{
       url: string;
       pageUrl: string;
@@ -1490,11 +1506,11 @@ export class ChromiumEngine extends EventEmitter {
             .slice(0, 20);
           const inlineSvgs = Array.from(document.querySelectorAll('svg'))
             .map((el) => el.outerHTML || '')
-            .filter((s) => s.length > 0 && s.length <= 200000)
+            .filter((s) => s.length > 0 && s.length <= ${maxSvgDomChars})
             .slice(0, 25);
           const dataUriImages = Array.from(document.querySelectorAll('img[src^="data:image/"]'))
             .map((el) => ({ src: el.getAttribute('src') || '', alt: el.getAttribute('alt') || '' }))
-            .filter((i) => i.src.length > 24 && i.src.length <= 400000)
+            .filter((i) => i.src.length > 24 && i.src.length <= ${maxDataUriChars})
             .slice(0, 20);
           return { pageUrl: window.location.href, html, inlineStyles, inlineScripts, inlineSvgs, dataUriImages };
         })()`,

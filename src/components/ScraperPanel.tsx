@@ -14,7 +14,13 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ALL_ASSET_CATEGORIES, normalizeScrapeConfig } from '../shared/scrapeAssets';
+import {
+  ALL_ASSET_CATEGORIES,
+  formatMaxAssetSizeMb,
+  HARD_MAX_ASSET_SIZE_MB,
+  normalizeScrapeConfig,
+  parseMaxAssetSizeMbToKb,
+} from '../shared/scrapeAssets';
 import type {
   MessagingRecord,
   ScrapeConfig,
@@ -105,6 +111,10 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   onClearScrapes,
 }) => {
   const [draft, setDraft] = useState<ScrapeConfig>(() => normalizeScrapeConfig(scrapeConfig));
+  const [maxAssetMbInput, setMaxAssetMbInput] = useState<string>(() =>
+    formatMaxAssetSizeMb(normalizeScrapeConfig(scrapeConfig).maxAssetSizeKb),
+  );
+  const [maxAssetMbError, setMaxAssetMbError] = useState<string | null>(null);
   const [newFilterPattern, setNewFilterPattern] = useState('');
   const [newFilterNote, setNewFilterNote] = useState('');
   const [subTab, setSubTab] = useState<ScrapeSubTab>('assets');
@@ -150,7 +160,10 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   const [busyZip, setBusyZip] = useState(false);
 
   useEffect(() => {
-    setDraft(normalizeScrapeConfig(scrapeConfig));
+    const norm = normalizeScrapeConfig(scrapeConfig);
+    setDraft(norm);
+    setMaxAssetMbInput(formatMaxAssetSizeMb(norm.maxAssetSizeKb));
+    setMaxAssetMbError(null);
   }, [scrapeConfig]);
 
   useEffect(() => {
@@ -223,6 +236,20 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
     await handleSave({
       ...draft,
       assetCategories: nextCategories,
+    });
+  };
+
+  const handleApplyMaxAssetMb = async (rawValue: string | number = maxAssetMbInput) => {
+    const parsed = parseMaxAssetSizeMbToKb(rawValue);
+    if (!parsed.valid || !parsed.kb) {
+      setMaxAssetMbError(parsed.error || 'Enter a valid size in MB.');
+      return;
+    }
+    setMaxAssetMbError(null);
+    setMaxAssetMbInput(formatMaxAssetSizeMb(parsed.kb));
+    await handleSave({
+      ...draft,
+      maxAssetSizeKb: parsed.kb,
     });
   };
 
@@ -423,25 +450,12 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
             </label>
           </div>
 
-          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+          <div className="space-y-2.5 border-t border-[var(--border)] pt-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-xs font-semibold text-[var(--ink)]">Asset Types to Capture</span>
-              <div className="flex items-center gap-2 text-xs">
-                <label htmlFor="scrape-max-asset-size" className="text-[var(--ink-muted)]">
-                  Max per asset:
-                </label>
-                <select
-                  id="scrape-max-asset-size"
-                  value={draft.maxAssetSizeKb ?? 2048}
-                  onChange={(e) => void handleSave({ ...draft, maxAssetSizeKb: Number(e.target.value) })}
-                  className="rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-2 py-1 text-xs font-mono"
-                >
-                  <option value={512}>512 KB</option>
-                  <option value={1024}>1 MB</option>
-                  <option value={2048}>2 MB</option>
-                  <option value={5120}>5 MB</option>
-                </select>
-              </div>
+              <span className="text-[11px] font-mono text-[var(--ink-muted)] tabular-nums">
+                Active limit: {formatMaxAssetSizeMb(draft.maxAssetSizeKb)} MB / asset
+              </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {ALL_ASSET_CATEGORIES.map((category) => {
@@ -462,6 +476,80 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
                   </button>
                 );
               })}
+            </div>
+
+            <div className="pt-1 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="scrape-max-asset-mb" className="text-xs font-medium text-[var(--ink)]">
+                  Max per asset (MB)
+                </label>
+                <div className="flex flex-wrap items-center gap-1">
+                  {[0.5, 2, 10, 50].map((presetMb) => {
+                    const isActive = Math.round(presetMb * 1024) === (draft.maxAssetSizeKb ?? 2048);
+                    return (
+                      <button
+                        key={presetMb}
+                        type="button"
+                        data-testid={`preset-max-mb-${presetMb}`}
+                        onClick={() => void handleApplyMaxAssetMb(presetMb)}
+                        className={`px-2 py-0.5 rounded-[2px] border font-mono text-[10px] tabular-nums transition-colors ${
+                          isActive
+                            ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--ink)] font-semibold'
+                            : 'border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                        }`}
+                      >
+                        {presetMb} MB
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    id="scrape-max-asset-mb"
+                    data-testid="scrape-max-asset-mb-input"
+                    type="number"
+                    inputMode="decimal"
+                    step="any"
+                    min="0.02"
+                    max={HARD_MAX_ASSET_SIZE_MB}
+                    value={maxAssetMbInput}
+                    onChange={(e) => {
+                      setMaxAssetMbInput(e.target.value);
+                      if (maxAssetMbError) setMaxAssetMbError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleApplyMaxAssetMb();
+                      }
+                    }}
+                    placeholder="e.g. 15"
+                    className="w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-3 py-1.5 pr-11 text-xs font-mono tabular-nums"
+                  />
+                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-mono text-[var(--ink-muted)]">
+                    MB
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="apply-max-asset-mb-btn"
+                  onClick={() => void handleApplyMaxAssetMb()}
+                  className="px-3.5 py-1.5 rounded-[2px] bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold whitespace-nowrap"
+                >
+                  Apply Limit
+                </button>
+              </div>
+              {maxAssetMbError ? (
+                <p data-testid="scrape-max-asset-mb-error" className="text-[11px] text-red-500 font-mono">
+                  {maxAssetMbError}
+                </p>
+              ) : (
+                <p className="text-[11px] text-[var(--ink-muted)]">
+                  Enter any custom size from 0.02 MB up to {HARD_MAX_ASSET_SIZE_MB} MB (decimals like 2.5 supported).
+                </p>
+              )}
             </div>
           </div>
 

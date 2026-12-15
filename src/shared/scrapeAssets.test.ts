@@ -4,10 +4,14 @@ import {
   ALL_ASSET_CATEGORIES,
   buildSafeAssetArchivePath,
   classifyAssetCategory,
+  formatMaxAssetSizeMb,
+  HARD_MAX_ASSET_SIZE_KB,
   inferAssetExtension,
   isSafeRasterPreviewMime,
   isTextMimeType,
   normalizeScrapeConfig,
+  parseMaxAssetSizeMbToKb,
+  resolveMaxAssetSizeBytes,
   sanitizeZipEntryPath,
   shouldCaptureAsset,
 } from './scrapeAssets';
@@ -71,19 +75,41 @@ test('buildSafeAssetArchivePath structures paths cleanly and deduplicates collis
   assert.equal(inline.archivePath, 'assets/images/data-uri/embedded.png');
 });
 
-test('normalizeScrapeConfig clamps maxAssetSizeKb and fills defaults', () => {
-  const cfg = normalizeScrapeConfig({
+test('normalizeScrapeConfig clamps maxAssetSizeKb up to 1024 MB and fills defaults', () => {
+  const customLarge = normalizeScrapeConfig({
     enabled: true,
-    maxAssetSizeKb: 999999,
+    maxAssetSizeKb: 25 * 1024, // 25 MB custom limit
     assetCategories: ['image', 'stylesheet'],
   });
-  assert.equal(cfg.maxAssetSizeKb, 5120);
-  assert.deepEqual(cfg.assetCategories, ['image', 'stylesheet']);
-  assert.equal(cfg.captureAssets, true);
+  assert.equal(customLarge.maxAssetSizeKb, 25600);
+  assert.equal(resolveMaxAssetSizeBytes(customLarge), 25 * 1024 * 1024);
+  assert.deepEqual(customLarge.assetCategories, ['image', 'stylesheet']);
+  assert.equal(customLarge.captureAssets, true);
+
+  const clampedMax = normalizeScrapeConfig({
+    enabled: true,
+    maxAssetSizeKb: 99999999,
+  });
+  assert.equal(clampedMax.maxAssetSizeKb, HARD_MAX_ASSET_SIZE_KB);
 
   const fallback = normalizeScrapeConfig(undefined);
   assert.deepEqual(fallback.assetCategories, ALL_ASSET_CATEGORIES);
   assert.equal(fallback.maxAssetSizeKb, 2048);
+});
+
+test('parseMaxAssetSizeMbToKb and formatMaxAssetSizeMb handle integers, decimals, and invalid inputs', () => {
+  assert.deepEqual(parseMaxAssetSizeMbToKb('15'), { valid: true, kb: 15360, mb: 15 });
+  assert.deepEqual(parseMaxAssetSizeMbToKb('2.5'), { valid: true, kb: 2560, mb: 2.5 });
+  assert.deepEqual(parseMaxAssetSizeMbToKb('0.5'), { valid: true, kb: 512, mb: 0.5 });
+  assert.equal(parseMaxAssetSizeMbToKb('0').valid, false);
+  assert.equal(parseMaxAssetSizeMbToKb('-10').valid, false);
+  assert.equal(parseMaxAssetSizeMbToKb('2048').valid, false);
+  assert.equal(parseMaxAssetSizeMbToKb('abc').valid, false);
+
+  assert.equal(formatMaxAssetSizeMb(512), '0.5');
+  assert.equal(formatMaxAssetSizeMb(2048), '2');
+  assert.equal(formatMaxAssetSizeMb(2560), '2.5');
+  assert.equal(formatMaxAssetSizeMb(15360), '15');
 });
 
 test('shouldCaptureAsset enforces master toggle, category filter, size cap, and URL exclusions', () => {

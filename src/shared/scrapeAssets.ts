@@ -12,8 +12,10 @@ export const ALL_ASSET_CATEGORIES: ScrapedAssetCategory[] = [
   'other',
 ];
 
+export const MIN_ASSET_SIZE_KB = 16;
 export const DEFAULT_MAX_ASSET_SIZE_KB = 2048;
-export const HARD_MAX_ASSET_SIZE_KB = 5120;
+export const HARD_MAX_ASSET_SIZE_MB = 1024;
+export const HARD_MAX_ASSET_SIZE_KB = HARD_MAX_ASSET_SIZE_MB * 1024;
 
 const CATEGORY_FOLDER_MAP: Record<ScrapedAssetCategory, string> = {
   document: 'documents',
@@ -66,6 +68,43 @@ const MIME_EXT_MAP: Record<string, string> = {
   'application/pdf': '.pdf',
 };
 
+export function parseMaxAssetSizeMbToKb(
+  rawMb: string | number,
+): { valid: boolean; kb?: number; mb?: number; error?: string } {
+  const num = typeof rawMb === 'number' ? rawMb : Number(String(rawMb ?? '').trim());
+  if (!Number.isFinite(num) || num <= 0) {
+    return { valid: false, error: 'Enter a positive number in MB (e.g. 0.5, 5, 25, or 100).' };
+  }
+  if (num > HARD_MAX_ASSET_SIZE_MB) {
+    return {
+      valid: false,
+      error: `Max per asset cannot exceed ${HARD_MAX_ASSET_SIZE_MB} MB.`,
+    };
+  }
+  const kb = Math.round(num * 1024);
+  if (kb < MIN_ASSET_SIZE_KB) {
+    return {
+      valid: false,
+      error: `Minimum allowed size is ${(MIN_ASSET_SIZE_KB / 1024).toFixed(2)} MB (${MIN_ASSET_SIZE_KB} KB).`,
+    };
+  }
+  return { valid: true, kb, mb: kb / 1024 };
+}
+
+export function formatMaxAssetSizeMb(kb?: number): string {
+  const safeKb =
+    typeof kb === 'number' && Number.isFinite(kb)
+      ? Math.max(MIN_ASSET_SIZE_KB, Math.min(HARD_MAX_ASSET_SIZE_KB, Math.round(kb)))
+      : DEFAULT_MAX_ASSET_SIZE_KB;
+  const mb = safeKb / 1024;
+  return Number.isInteger(mb) ? String(mb) : String(Number(mb.toFixed(2)));
+}
+
+export function resolveMaxAssetSizeBytes(config?: Partial<ScrapeConfig> | null): number {
+  const normalized = normalizeScrapeConfig(config);
+  return (normalized.maxAssetSizeKb || DEFAULT_MAX_ASSET_SIZE_KB) * 1024;
+}
+
 export function normalizeScrapeConfig(raw?: Partial<ScrapeConfig> | null): ScrapeConfig {
   const validCategories = Array.isArray(raw?.assetCategories)
     ? raw.assetCategories.filter((c): c is ScrapedAssetCategory => ALL_ASSET_CATEGORIES.includes(c))
@@ -74,7 +113,7 @@ export function normalizeScrapeConfig(raw?: Partial<ScrapeConfig> | null): Scrap
   const rawMaxKb = typeof raw?.maxAssetSizeKb === 'number' && Number.isFinite(raw.maxAssetSizeKb)
     ? Math.round(raw.maxAssetSizeKb)
     : DEFAULT_MAX_ASSET_SIZE_KB;
-  const maxAssetSizeKb = Math.max(64, Math.min(HARD_MAX_ASSET_SIZE_KB, rawMaxKb));
+  const maxAssetSizeKb = Math.max(MIN_ASSET_SIZE_KB, Math.min(HARD_MAX_ASSET_SIZE_KB, rawMaxKb));
 
   return {
     enabled: raw?.enabled !== false,

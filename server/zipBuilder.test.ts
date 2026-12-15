@@ -193,3 +193,44 @@ test('ScrapeLogger captures assets, deduplicates, blocks SVG raster preview, and
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('ScrapeLogger respects custom maxAssetSizeKb limits above 5 MB for large assets', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prismqa-scrape-large-'));
+  try {
+    const logger = new ScrapeLogger(tmpDir);
+    const baseCfg = createDefaultScrapeConfig();
+    const sixMbBuffer = Buffer.alloc(6 * 1024 * 1024, 0x41);
+
+    // Rejected under default 2 MB limit
+    const rejected = logger.recordScrapedAsset(
+      {
+        url: 'http://127.0.0.1:3000/media/clip.bin',
+        pageUrl: 'http://127.0.0.1:3000/sandbox/shop',
+        mimeType: 'application/octet-stream',
+        data: sixMbBuffer,
+        source: 'cdp-network',
+      },
+      baseCfg,
+    );
+    assert.equal(rejected, null);
+    assert.equal(logger.scrapedAssets.length, 0);
+
+    // Captured cleanly when user configures custom 10 MB limit (10240 KB)
+    const customCfg = { ...baseCfg, maxAssetSizeKb: 10 * 1024 };
+    const captured = logger.recordScrapedAsset(
+      {
+        url: 'http://127.0.0.1:3000/media/clip.bin',
+        pageUrl: 'http://127.0.0.1:3000/sandbox/shop',
+        mimeType: 'application/octet-stream',
+        data: sixMbBuffer,
+        source: 'cdp-network',
+      },
+      customCfg,
+    );
+    assert.ok(captured);
+    assert.equal(captured.sizeBytes, 6 * 1024 * 1024);
+    assert.equal(logger.scrapedAssets.length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

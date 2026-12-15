@@ -81,11 +81,12 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     asyncRoute(async (_req, res) => {
       try {
         const cfg = normalizeScrapeConfig(getScrapeConfig());
+        const manualCfg: ScrapeConfig = { ...cfg, enabled: true, captureAssets: true };
         const { pageUrl, assets } = await chromium.collectPageAssetsAndResources();
         let capturedCount = 0;
         let skippedCount = 0;
         for (const item of assets) {
-          const recorded = scrapeLogger.recordScrapedAsset(item, cfg);
+          const recorded = scrapeLogger.recordScrapedAsset(item, manualCfg);
           if (recorded) {
             capturedCount += 1;
             broadcastWs({ type: 'scrape-asset', payload: recorded });
