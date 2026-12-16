@@ -1,9 +1,17 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Lock, Unlock, Plus, Copy, Trash2, Save, RotateCcw, WifiOff } from 'lucide-react';
-import type { BrowserProfile, VaultStateSummary } from '../shared/types';
+import {
+  DEVICE_PRESETS,
+  applyDevicePresetToProfile,
+  findDevicePresetById,
+  resolveProfileDeviceMetrics,
+  summarizeUserAgent,
+} from '../shared/devices';
+import type { BrowserProfile, DevicePreset, VaultStateSummary } from '../shared/types';
 
 interface ProfilesVaultPanelProps {
   profiles: BrowserProfile[];
+  customDevicePresets?: DevicePreset[];
   activeProfileId: string;
   vault: VaultStateSummary;
   offlineSyncTime: string | null;
@@ -18,6 +26,7 @@ interface ProfilesVaultPanelProps {
 
 export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
   profiles,
+  customDevicePresets = [],
   activeProfileId,
   vault,
   offlineSyncTime,
@@ -31,14 +40,27 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
 }) => {
   const [newName, setNewName] = useState('');
   const [newEnv, setNewEnv] = useState<BrowserProfile['environment']>('staging');
+  const [newDeviceId, setNewDeviceId] = useState<string>('inherit');
   const [passphraseInput, setPassphraseInput] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  const groupedDevices = useMemo(
+    () => ({
+      custom: customDevicePresets,
+      mobile: DEVICE_PRESETS.filter((d) => d.category === 'mobile'),
+      tablet: DEVICE_PRESETS.filter((d) => d.category === 'tablet'),
+      foldable: DEVICE_PRESETS.filter((d) => d.category === 'foldable'),
+      desktop: DEVICE_PRESETS.filter((d) => d.category === 'desktop'),
+      bot: DEVICE_PRESETS.filter((d) => d.category === 'bot'),
+    }),
+    [customDevicePresets],
+  );
 
   const handleCreateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
     const base = profiles.find((p) => p.id === activeProfileId) || profiles[0];
-    const created: BrowserProfile = {
+    let created: BrowserProfile = {
       ...structuredClone(base),
       id: `profile-${Date.now()}`,
       name: newName.trim(),
@@ -46,10 +68,22 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
       savedSession: undefined,
       updatedAt: new Date().toISOString(),
     };
+    const chosenPreset = findDevicePresetById(newDeviceId, customDevicePresets);
+    if (chosenPreset) {
+      created = applyDevicePresetToProfile(created, chosenPreset, {
+        syncUserAgent: true,
+        syncFingerprint: true,
+      });
+    }
     await onCreateOrUpdateProfile(created);
     await onActivateProfile(created.id);
     setNewName('');
-    setFeedback(`Created and activated profile "${created.name}".`);
+    setNewDeviceId('inherit');
+    setFeedback(
+      chosenPreset
+        ? `Created and activated "${created.name}" with ${chosenPreset.name} preset.`
+        : `Created and activated profile "${created.name}".`,
+    );
   };
 
   const handleDuplicate = async (profile: BrowserProfile) => {
@@ -128,6 +162,63 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
                 <option value="privacy">Strict Privacy</option>
               </select>
             </div>
+            <div>
+              <label htmlFor="new-profile-device" className="block text-xs font-medium text-[var(--ink-muted)] mb-1">
+                Device Preset
+              </label>
+              <select
+                id="new-profile-device"
+                value={newDeviceId}
+                onChange={(e) => setNewDeviceId(e.target.value)}
+                className="rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-deep)] text-[var(--ink)] px-3 py-2 text-xs max-w-[200px]"
+              >
+                <option value="inherit">Inherit from active</option>
+                {groupedDevices.custom.length > 0 && (
+                  <optgroup label="Saved Custom Presets">
+                    {groupedDevices.custom.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} ({d.width}×{d.height} @{d.deviceScaleFactor}x)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <optgroup label="Mobile Devices">
+                  {groupedDevices.mobile.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.width}×{d.height})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Tablets">
+                  {groupedDevices.tablet.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.width}×{d.height})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Foldable Devices">
+                  {groupedDevices.foldable.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.width}×{d.height})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Desktop & Laptops">
+                  {groupedDevices.desktop.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.width}×{d.height})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Bots & Crawlers">
+                  {groupedDevices.bot.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.width}×{d.height})
+                    </option>
+                  ))}
+                </optgroup>
+              </select>
+            </div>
             <button
               type="submit"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold"
@@ -140,6 +231,7 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
           <div className="space-y-3">
             {profiles.map((p) => {
               const isActive = p.id === activeProfileId;
+              const m = resolveProfileDeviceMetrics(p);
               return (
                 <div
                   key={p.id}
@@ -153,7 +245,8 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
                     <div>
                       <div className="text-sm font-bold text-[var(--ink)]">{p.name}</div>
                       <div className="text-xs text-[var(--ink-muted)] mt-0.5 tabular-nums">
-                        {p.environment} · {p.viewportWidth}×{p.viewportHeight} · WebRTC {p.webrtcMode}
+                        {p.environment} · {m.width}×{m.height} @{m.deviceScaleFactor}x{m.hasTouch ? ' · Touch' : ''} ·{' '}
+                        {summarizeUserAgent(p.userAgent)} · WebRTC {p.webrtcMode}
                         {p.savedSession ? ` · Session saved (${p.savedSession.cookies.length} cookies)` : ' · No saved session'}
                       </div>
                     </div>

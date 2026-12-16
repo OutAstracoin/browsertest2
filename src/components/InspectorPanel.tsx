@@ -32,6 +32,8 @@ import type {
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
 } from '../shared/types';
+import type { ConsoleTerminalController } from '../hooks/useConsoleTerminal';
+import { ConsoleTerminalPanel } from './ConsoleTerminalPanel';
 import { HttpCompareModal } from './HttpCompareModal';
 import { NetworkWaterfallChart } from './NetworkWaterfallChart';
 import { ProxyHeadersPanel } from './ProxyHeadersPanel';
@@ -52,6 +54,9 @@ interface InspectorPanelProps {
   wsFrames: WebSocketFrameEntry[];
   wsConnections: WebSocketConnectionInfo[];
   consoleLogs: ConsoleLogEntry[];
+  terminal: ConsoleTerminalController;
+  currentUrl: string;
+  browserRunning: boolean;
   cookies: CookieItem[];
   proxyPort: number;
   upstreamLabel: string;
@@ -110,6 +115,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   wsFrames,
   wsConnections,
   consoleLogs,
+  terminal,
+  currentUrl,
+  browserRunning,
   cookies,
   proxyPort,
   upstreamLabel,
@@ -148,7 +156,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [compareOpen, setCompareOpen] = useState<boolean>(false);
   const [compareIds, setCompareIds] = useState<[string | null, string | null]>([null, null]);
-  const [consoleLevel, setConsoleLevel] = useState<string>('ALL');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
 
@@ -232,15 +239,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         c.domain.toLowerCase().includes(q),
     );
   }, [cookies, search]);
-
-  const filteredConsole = useMemo(() => {
-    return consoleLogs.filter((c) => {
-      if (consoleLevel !== 'ALL' && c.level !== consoleLevel) return false;
-      if (!search.trim()) return true;
-      const q = search.toLowerCase();
-      return c.message.toLowerCase().includes(q) || c.source.toLowerCase().includes(q);
-    });
-  }, [consoleLogs, consoleLevel, search]);
 
   const handleCopyCurl = async (curlCmd: string, id: string) => {
     await copyTextWithFallback(curlCmd);
@@ -374,6 +372,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </button>
           <button
             type="button"
+            data-testid="inspector-console-tab"
             onClick={() => setSubTab('console')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[11px] font-mono uppercase whitespace-nowrap border-t-2 transition-colors ${
               subTab === 'console'
@@ -382,7 +381,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             }`}
           >
             <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="tabular-nums">Console ({consoleLogs.length})</span>
+            <span className="tabular-nums">
+              Console ({consoleLogs.length + terminal.entries.filter((e) => e.kind === 'input').length})
+            </span>
           </button>
         </div>
 
@@ -419,7 +420,11 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             Middleman :{proxyPort} · {upstreamLabel}
           </span>
 
-          {subTab !== 'headers' && subTab !== 'interceptor' && subTab !== 'graphql' && subTab !== 'websocket' && (
+          {subTab !== 'headers' &&
+            subTab !== 'interceptor' &&
+            subTab !== 'graphql' &&
+            subTab !== 'websocket' &&
+            subTab !== 'console' && (
             <div className="relative">
               <Search className="w-3 h-3 text-[var(--ink-faint)] absolute left-2 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <input
@@ -552,29 +557,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 <span>Clear All</span>
               </button>
             </div>
-          )}
-          {subTab === 'console' && (
-            <>
-              <select
-                aria-label="Filter log level"
-                value={consoleLevel}
-                onChange={(e) => setConsoleLevel(e.target.value)}
-                className="border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2 py-1 font-mono text-[11px] text-[var(--ink)] rounded-none"
-              >
-                <option value="ALL">All Levels</option>
-                <option value="info">Info</option>
-                <option value="warn">Warn</option>
-                <option value="error">Error</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => onClearLogs('console')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface-elevated)] font-mono text-[11px] text-[var(--ink)] hover:border-[var(--accent)]"
-              >
-                <Trash2 className="w-3 h-3" aria-hidden="true" />
-                <span>Clear</span>
-              </button>
-            </>
           )}
         </div>
       </div>
@@ -998,36 +980,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </div>
       )}
 
-      {/* SubTab 4: Console & Debug Logs */}
+      {/* SubTab 5: Interactive Console Terminal (Live Chromium JS REPL & Workbench CLI) */}
       {subTab === 'console' && (
-        <div className="max-h-64 overflow-auto divide-y divide-[var(--border)] font-mono text-[11px]">
-          {filteredConsole.length === 0 ? (
-            <div className="p-8 text-center text-[var(--ink-muted)]">
-              No browser console, macro, or proxy debug messages yet.
-            </div>
-          ) : (
-            filteredConsole.map((log) => (
-              <div key={log.id} className="px-3 py-2 flex items-start gap-3">
-                <span className="text-[var(--ink-faint)] shrink-0 tabular-nums">
-                  {new Date(log.timestamp).toLocaleTimeString()}
-                </span>
-                <span
-                  className={`shrink-0 font-bold w-12 ${
-                    log.level === 'error'
-                      ? 'text-red-500'
-                      : log.level === 'warn'
-                        ? 'text-amber-500'
-                        : 'text-[var(--accent)]'
-                  }`}
-                >
-                  {log.level.toUpperCase()}
-                </span>
-                <span className="text-[var(--ink-muted)] shrink-0 w-16">{log.source}</span>
-                <span className="text-[var(--ink)] break-all">{log.message}</span>
-              </div>
-            ))
-          )}
-        </div>
+        <ConsoleTerminalPanel
+          compact
+          consoleLogs={consoleLogs}
+          terminal={terminal}
+          currentUrl={currentUrl}
+          browserRunning={browserRunning}
+          onNotify={onNotify}
+        />
       )}
 
       <HttpCompareModal

@@ -33,12 +33,27 @@ export async function apiJson<T>(url: string, options?: RequestInit): Promise<T>
   return (parsed ?? {}) as T;
 }
 
+export function parseAttachmentFilename(contentDisposition: string | null | undefined, fallback: string): string {
+  if (!contentDisposition) return fallback;
+  const quotedMatch = contentDisposition.match(/filename="([^"]+)"/i);
+  if (quotedMatch?.[1]) return quotedMatch[1];
+  const bareMatch = contentDisposition.match(/filename=([^;\s]+)/i);
+  if (bareMatch?.[1]) return bareMatch[1].replace(/^['"]|['"]$/g, '');
+  return fallback;
+}
+
+export function triggerClientBlobDownload(blob: Blob, filename: string): void {
+  const blobUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = blobUrl;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+}
+
 export function triggerClientDownload(content: string, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerClientBlobDownload(blob, filename);
 }

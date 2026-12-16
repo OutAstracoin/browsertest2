@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   RotateCw,
+  RotateCcw,
   Circle,
   Square,
   Save,
@@ -12,8 +13,15 @@ import {
   Plus,
   X,
   AppWindow,
+  Smartphone,
 } from 'lucide-react';
-import { createDefaultThrottling, SANDBOX_TARGETS, VIEWPORT_PRESETS } from '../shared/defaults';
+import { createDefaultThrottling, SANDBOX_TARGETS } from '../shared/defaults';
+import {
+  resolveProfileDeviceMetrics,
+  rotateDeviceViewport,
+  summarizeUserAgent,
+  type CustomDevicePresetInput,
+} from '../shared/devices';
 import {
   CPU_THROTTLE_OPTIONS,
   NETWORK_THROTTLE_PRESETS,
@@ -25,13 +33,17 @@ import type {
   BrowserProfile,
   BrowserTabInfo,
   CpuThrottleRate,
+  DevicePreset,
   NetworkThrottlePreset,
   ThrottlingConfig,
 } from '../shared/types';
 import type { BrowserRuntimeStatus, ScreencastFrame } from '../hooks/useWorkbenchSocket';
+import { DeviceEmulationMenu } from './DeviceEmulationMenu';
+import { DeviceUserAgentDrawer } from './DeviceUserAgentDrawer';
 
 interface BrowserViewportProps {
   profile: BrowserProfile;
+  customDevicePresets: DevicePreset[];
   browserStatus: BrowserRuntimeStatus;
   latestFrame: ScreencastFrame | null;
   challengePaused: { selector: string; url: string } | null;
@@ -45,6 +57,9 @@ interface BrowserViewportProps {
   onToggleMacroRecord: () => void;
   onSaveSession: () => void;
   onChangeViewport: (width: number, height: number) => void;
+  onApplyDeviceProfile: (updated: BrowserProfile, options?: { reload?: boolean; toast?: string }) => Promise<void>;
+  onSaveCustomDevicePreset: (input: CustomDevicePresetInput) => Promise<DevicePreset>;
+  onDeleteCustomDevicePreset: (id: string) => Promise<void>;
   onChangeThrottling: (throttling: ThrottlingConfig) => void;
   sendMouse: (payload: {
     type: 'mouseMoved' | 'mousePressed' | 'mouseReleased' | 'mouseWheel';
@@ -60,6 +75,7 @@ interface BrowserViewportProps {
 
 export const BrowserViewport: React.FC<BrowserViewportProps> = ({
   profile,
+  customDevicePresets,
   browserStatus,
   latestFrame,
   challengePaused,
@@ -72,12 +88,16 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
   onCloseTab,
   onToggleMacroRecord,
   onSaveSession,
-  onChangeViewport,
+  onChangeViewport: _onChangeViewport,
+  onApplyDeviceProfile,
+  onSaveCustomDevicePreset,
+  onDeleteCustomDevicePreset,
   onChangeThrottling,
   sendMouse,
   sendKey,
 }) => {
   const [urlInput, setUrlInput] = useState(browserStatus.currentUrl || '/sandbox/shop');
+  const [deviceDrawerTab, setDeviceDrawerTab] = useState<'devices' | 'ua' | null>(null);
   const lastMoveSentRef = useRef(0);
 
   useEffect(() => {
@@ -135,7 +155,11 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
     sendKey({ type: 'keyUp', key: e.key, code: e.code });
   };
 
-  const currentPresetValue = `${profile.viewportWidth}x${profile.viewportHeight}`;
+  const deviceMetrics = useMemo(() => resolveProfileDeviceMetrics(profile), [profile]);
+  const uaSummary = useMemo(
+    () => summarizeUserAgent(profile.userAgent, customDevicePresets),
+    [profile.userAgent, customDevicePresets],
+  );
   const currentThrottling: ThrottlingConfig = {
     cpuRate: clampCpuThrottleRate(profile.throttling?.cpuRate ?? createDefaultThrottling().cpuRate),
     networkPreset: normalizeNetworkThrottlePreset(profile.throttling?.networkPreset, profile.offlineMode),
@@ -149,7 +173,7 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
   return (
     <section
       aria-label="Built-in Chromium Browser"
-      className="panel-chrome overflow-hidden flex flex-col"
+      className="panel-chrome overflow-visible flex flex-col"
     >
       {/* Chromium Tab Strip */}
       <div className="px-2.5 h-[38px] border-b-2 border-[var(--border-strong)] bg-[var(--surface-deep)] flex items-center justify-between gap-2 overflow-x-auto">
@@ -264,24 +288,47 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="viewport-preset-select" className="sr-only">
-            Viewport preset
-          </label>
-          <select
-            id="viewport-preset-select"
-            value={currentPresetValue}
-            onChange={(e) => {
-              const [w, h] = e.target.value.split('x').map(Number);
-              if (w && h) onChangeViewport(w, h);
-            }}
-            className="border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--ink)] rounded-none"
+          <div className="flex items-stretch">
+            <DeviceEmulationMenu
+              profile={profile}
+              customDevicePresets={customDevicePresets}
+              onApplyDeviceProfile={onApplyDeviceProfile}
+              onSaveCustomDevicePreset={onSaveCustomDevicePreset}
+              onDeleteCustomDevicePreset={onDeleteCustomDevicePreset}
+            />
+            <button
+              type="button"
+              data-testid="rotate-viewport-btn"
+              onClick={() => {
+                const next = rotateDeviceViewport(profile);
+                void onApplyDeviceProfile(next, {
+                  reload: false,
+                  toast: `Rotated viewport to ${next.viewportWidth}×${next.viewportHeight}`,
+                });
+              }}
+              aria-label="Rotate viewport orientation"
+              title={`Rotate orientation (${deviceMetrics.width}×${deviceMetrics.height} → ${deviceMetrics.height}×${deviceMetrics.width})`}
+              className="px-2 py-1.5 border border-l-0 border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--accent)] transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            data-testid="ua-device-drawer-toggle"
+            aria-expanded={deviceDrawerTab !== null}
+            onClick={() => setDeviceDrawerTab((prev) => (prev ? null : 'ua'))}
+            title={`Active User-Agent: ${profile.userAgent}`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border font-mono text-[11px] whitespace-nowrap shrink-0 transition-colors max-w-[190px] ${
+              deviceDrawerTab !== null
+                ? 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--ink)] font-bold'
+                : 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] hover:border-[var(--accent)]'
+            }`}
           >
-            {VIEWPORT_PRESETS.map((v) => (
-              <option key={v.id} value={`${v.width}x${v.height}`}>
-                {v.label}
-              </option>
-            ))}
-          </select>
+            <Smartphone className="w-3.5 h-3.5 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+            <span className="truncate">UA: {uaSummary}</span>
+          </button>
 
           <label htmlFor="network-throttle-select" className="sr-only">
             Network throttling preset
@@ -369,6 +416,23 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
         </div>
       </div>
 
+      {/* Collapsible Device Presets & User-Agent Quick Drawer */}
+      {deviceDrawerTab !== null && (
+        <DeviceUserAgentDrawer
+          profile={profile}
+          customDevicePresets={customDevicePresets}
+          initialTab={deviceDrawerTab}
+          onApplyProfile={onApplyDeviceProfile}
+          onSaveCustomDevicePreset={onSaveCustomDevicePreset}
+          onDeleteCustomDevicePreset={onDeleteCustomDevicePreset}
+          onNavigate={(url) => {
+            setUrlInput(url);
+            onNavigate(url);
+          }}
+          onClose={() => setDeviceDrawerTab(null)}
+        />
+      )}
+
       {/* Sandbox Target Shortcuts */}
       <div className="px-3.5 py-1.5 border-b border-[var(--border)] bg-[var(--sidebar-bg)] flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
         <div className="flex flex-wrap items-center gap-3 text-[11px]">
@@ -395,8 +459,9 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
           title={`Network: ${currentNetDef.bandwidthSummary}`}
           className="font-mono text-[10px] text-[var(--ink-muted)] whitespace-nowrap shrink-0 tabular-nums"
         >
-          Net: {currentNetDef.shortLabel} · CPU: {currentThrottling.cpuRate}x · WebRTC: {profile.webrtcMode} ·{' '}
-          {profile.fingerprint.enabled ? 'Spoof On' : 'Native FP'}
+          {deviceMetrics.width}×{deviceMetrics.height} @{deviceMetrics.deviceScaleFactor}x
+          {deviceMetrics.hasTouch ? ' · Touch' : ''} · Net: {currentNetDef.shortLabel} · CPU: {currentThrottling.cpuRate}x ·{' '}
+          WebRTC: {profile.webrtcMode}
         </div>
       </div>
 

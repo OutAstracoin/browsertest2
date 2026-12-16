@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { ChromiumEngine } from './server/chromium';
-import type { StatePayload, WorkbenchContext } from './server/context';
+import { resolveErrorMessage, resolveErrorStatus, type StatePayload, type WorkbenchContext } from './server/context';
 import { ExtensionStore } from './server/extensions';
 import { ApiFuzzRunner } from './server/fuzzer';
 import { LoadTestRunner } from './server/loadTester';
@@ -14,44 +14,26 @@ import { SessionVideoRecorder } from './server/recorder';
 import { registerAutomationRoutes } from './server/routes/automationRoutes';
 import { registerBrowserRoutes } from './server/routes/browserRoutes';
 import { registerInspectorRoutes } from './server/routes/inspectorRoutes';
+import { registerProxyPolicyRoutes } from './server/routes/proxyPolicyRoutes';
+import { registerScrapeRoutes } from './server/routes/scrapeRoutes';
 import { registerSandboxRoutes } from './server/sandbox';
 import { ScrapeLogger } from './server/scraper';
 import { EncryptedVaultStore } from './server/vault';
-import {
-  createDefaultExtensions,
-  createDefaultInterceptorConfig,
-  createDefaultMockRules,
-  createDefaultOAuthTokens,
-  createDefaultProxyHeaderRules,
-  createDefaultScrapeConfig,
-  createDefaultScriptMonitorConfig,
-  createInitialWorkspaceSnapshot,
-  normalizeWorkspaceSnapshot,
-} from './src/shared/defaults';
+import { WorkspaceService } from './server/workspaceService';
 import { resolveDataDir } from './src/shared/electronConfig';
 import { shouldScrapeUrl } from './src/shared/rules';
 import type {
-  BrowserProfile,
-  ChromiumExtension,
   ConsoleLogEntry,
   FuzzRunSummary,
   InterceptedRequest,
   LoadTestRunSummary,
   MessagingRecord,
-  MockRule,
   NetworkLogEntry,
-  OAuthTokenEntry,
-  PluginDefinition,
-  ProxyHeaderRule,
-  RequestInterceptorConfig,
-  ScrapeConfig,
   ScrapedNetworkRecord,
   ScriptCompilationEvent,
-  ScriptMonitorConfig,
   StorageChangeRecord,
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
-  WorkspaceSnapshot,
 } from './src/shared/types';
 
 export interface WorkbenchServerOptions {
@@ -95,41 +77,20 @@ export async function startWorkbenchServer(
     res.status(204).end();
   });
 
+  // Core application services
   const vault = new EncryptedVaultStore(dataDir);
-  let offlineMemorySnapshot: WorkspaceSnapshot = normalizeWorkspaceSnapshot(
-    vault.getSnapshot() || createInitialWorkspaceSnapshot(),
-  );
+  const workspaceService = new WorkspaceService(vault);
 
-  const getActiveSnapshot = (): WorkspaceSnapshot => {
-    const fromVault = vault.getSnapshot();
-    if (fromVault) {
-      const normalized = normalizeWorkspaceSnapshot(fromVault);
-      offlineMemorySnapshot = normalized;
-      return normalized;
-    }
-    return offlineMemorySnapshot;
-  };
-
-  const getActiveProfile = (): BrowserProfile => {
-    const snap = getActiveSnapshot();
-    const matched = snap.profiles.find((p) => p.id === snap.activeProfileId) || snap.profiles[0];
-    if (matched) return matched;
-    return createInitialWorkspaceSnapshot().profiles[0];
-  };
-
-  const getPlugins = (): PluginDefinition[] => getActiveSnapshot().plugins;
-  const getScrapeConfig = (): ScrapeConfig => getActiveSnapshot().scrapeConfig || createDefaultScrapeConfig();
-  const getScriptConfig = (): ScriptMonitorConfig =>
-    getActiveSnapshot().scriptMonitorConfig || createDefaultScriptMonitorConfig();
-  const getInterceptorConfig = (): RequestInterceptorConfig =>
-    getActiveSnapshot().interceptorConfig || createDefaultInterceptorConfig();
-  const getOAuthTokens = (): OAuthTokenEntry[] =>
-    getActiveSnapshot().oauthTokens || createDefaultOAuthTokens();
-  const getMockRules = (): MockRule[] =>
-    getActiveSnapshot().mockRules || createDefaultMockRules();
-  const getProxyHeaderRules = (): ProxyHeaderRule[] =>
-    getActiveSnapshot().proxyHeaderRules || createDefaultProxyHeaderRules();
-  const getExtensions = (): ChromiumExtension[] => getActiveSnapshot().extensions || createDefaultExtensions();
+  const getActiveSnapshot = () => workspaceService.getActiveSnapshot();
+  const getActiveProfile = () => workspaceService.getActiveProfile();
+  const getPlugins = () => workspaceService.getPlugins();
+  const getScrapeConfig = () => workspaceService.getScrapeConfig();
+  const getScriptConfig = () => workspaceService.getScriptConfig();
+  const getInterceptorConfig = () => workspaceService.getInterceptorConfig();
+  const getOAuthTokens = () => workspaceService.getOAuthTokens();
+  const getMockRules = () => workspaceService.getMockRules();
+  const getProxyHeaderRules = () => workspaceService.getProxyHeaderRules();
+  const getExtensions = () => workspaceService.getExtensions();
 
   const scrapeLogger = new ScrapeLogger(path.join(dataDir, 'scrapes'));
   const extensionStore = new ExtensionStore(path.join(dataDir, 'extensions'));
@@ -164,6 +125,10 @@ export async function startWorkbenchServer(
   const wsFramesBuffer: WebSocketFrameEntry[] = [];
   const wsConnectionsMap = new Map<string, WebSocketConnectionInfo>();
 
+  const recorder = new SessionVideoRecorder(path.join(dataDir, 'recordings'));
+  const loadTester = new LoadTestRunner(localOrigin);
+  const fuzzRunner = new ApiFuzzRunner(localOrigin);
+
   const httpServer = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
   const wssEcho = new WebSocketServer({ noServer: true });
@@ -179,17 +144,25 @@ export async function startWorkbenchServer(
     }
   }
 
-  function getStatePayload(): StatePayload {
-    const vaultSummary = vault.getSummary();
-    return {
-      vault: vaultSummary,
-      proxyPort,
-      browser: chromium.getStatus(),
-      workspace: vaultSummary.unlocked ? getActiveSnapshot() : null,
-      pendingIntercepts: chromium.getPendingIntercepts(),
-    };
-  }
+  const getStatePayload = (): StatePayload => workspaceService.buildStatePayload(proxyPort, chromium);
 
+  const getBootstrapPayload = () =>
+    workspaceService.buildBootstrapPayload({
+      proxyPort,
+      chromium,
+      scrapeLogger,
+      loadTester,
+      fuzzRunner,
+      networkBuffer,
+      consoleBuffer,
+      wsFramesBuffer,
+      wsConnectionsMap,
+    });
+
+  const syncAllRuntimePolicies = (snapshot?: ReturnType<typeof getActiveSnapshot>) =>
+    workspaceService.syncAllRuntimePolicies({ chromium, extensionStore }, snapshot);
+
+  // Domain event wiring (Proxy + Chromium + Load Tester + Fuzzer -> WS & ScrapeLogger)
   const handleScrapedNetwork = (entry: NetworkLogEntry) => {
     const cfg = getScrapeConfig();
     if (!cfg.enabled || !cfg.captureNetworkPayloads) return;
@@ -246,8 +219,7 @@ export async function startWorkbenchServer(
 
   chromium.on('script-event', (evt: ScriptCompilationEvent) => {
     const cfg = getScrapeConfig();
-    const writeFile = cfg.enabled && cfg.writeExternalFile;
-    scrapeLogger.recordScriptEvent(evt, writeFile, cfg.logFileName);
+    scrapeLogger.recordScriptEvent(evt, cfg.enabled && cfg.writeExternalFile, cfg.logFileName);
     broadcastWs({ type: 'script-event', payload: evt });
   });
 
@@ -263,21 +235,17 @@ export async function startWorkbenchServer(
       status?: number;
       suggestedName?: string;
     }) => {
-      const cfg = getScrapeConfig();
-      const recorded = scrapeLogger.recordScrapedAsset(rawAsset, cfg);
+      const recorded = scrapeLogger.recordScrapedAsset(rawAsset, getScrapeConfig());
       if (recorded) {
         broadcastWs({ type: 'scrape-asset', payload: recorded });
       }
     },
   );
 
-  chromium.on('tabs-changed', (payload) => {
-    broadcastWs({ type: 'tabs', payload });
-  });
-
-  chromium.on('intercepts-changed', (payload: InterceptedRequest[]) => {
-    broadcastWs({ type: 'intercepts-changed', payload });
-  });
+  chromium.on('tabs-changed', (payload) => broadcastWs({ type: 'tabs', payload }));
+  chromium.on('intercepts-changed', (payload: InterceptedRequest[]) =>
+    broadcastWs({ type: 'intercepts-changed', payload }),
+  );
 
   chromium.on('ws-frame', (frame: WebSocketFrameEntry) => {
     wsFramesBuffer.unshift(frame);
@@ -294,35 +262,22 @@ export async function startWorkbenchServer(
     broadcastWs({ type: 'ws-connection', payload: conn });
   });
 
-  const recorder = new SessionVideoRecorder(path.join(dataDir, 'recordings'));
-  const loadTester = new LoadTestRunner(localOrigin);
-  const fuzzRunner = new ApiFuzzRunner(localOrigin);
-
-  fuzzRunner.on('progress', (summary: FuzzRunSummary) => {
-    broadcastWs({ type: 'fuzz-progress', payload: summary });
-  });
-
-  fuzzRunner.on('finished', (summary: FuzzRunSummary) => {
-    broadcastWs({ type: 'fuzz-progress', payload: summary });
-  });
-
-  loadTester.on('progress', (summary: LoadTestRunSummary) => {
-    broadcastWs({ type: 'load-test-progress', payload: summary });
-  });
+  fuzzRunner.on('progress', (summary: FuzzRunSummary) => broadcastWs({ type: 'fuzz-progress', payload: summary }));
+  fuzzRunner.on('finished', (summary: FuzzRunSummary) => broadcastWs({ type: 'fuzz-progress', payload: summary }));
+  loadTester.on('progress', (summary: LoadTestRunSummary) =>
+    broadcastWs({ type: 'load-test-progress', payload: summary }),
+  );
 
   loadTester.on('finished', (summary: LoadTestRunSummary) => {
     try {
       if (vault.getSnapshot()) {
-        vault.updateSnapshot((ws) => {
-          const base = normalizeWorkspaceSnapshot(ws);
-          return {
-            ...base,
-            loadTestHistory: [
-              summary,
-              ...(base.loadTestHistory || []).filter((item) => item.id !== summary.id),
-            ].slice(0, 20),
-          };
-        });
+        workspaceService.mutate((base) => ({
+          ...base,
+          loadTestHistory: [
+            summary,
+            ...(base.loadTestHistory || []).filter((item) => item.id !== summary.id),
+          ].slice(0, 20),
+        }));
       }
     } catch {
       // Vault might be locked while run finished
@@ -336,31 +291,17 @@ export async function startWorkbenchServer(
     broadcastWs({ type: 'frame', payload: frame });
   });
 
-  chromium.on('navigated', (payload: { url: string }) => {
-    broadcastWs({ type: 'navigated', payload });
-  });
-
-  chromium.on('macro-step-recorded', (step) => {
-    broadcastWs({ type: 'macro-recorded', payload: step });
-  });
-
-  chromium.on('automation-step', (status) => {
-    broadcastWs({ type: 'automation-step', payload: status });
-  });
-
-  chromium.on('challenge-paused', (info) => {
-    broadcastWs({ type: 'challenge-paused', payload: info });
-  });
-
-  chromium.on('challenge-resumed', (info) => {
-    broadcastWs({ type: 'challenge-resumed', payload: info });
-  });
+  chromium.on('navigated', (payload: { url: string }) => broadcastWs({ type: 'navigated', payload }));
+  chromium.on('macro-step-recorded', (step) => broadcastWs({ type: 'macro-recorded', payload: step }));
+  chromium.on('automation-step', (status) => broadcastWs({ type: 'automation-step', payload: status }));
+  chromium.on('challenge-paused', (info) => broadcastWs({ type: 'challenge-paused', payload: info }));
+  chromium.on('challenge-resumed', (info) => broadcastWs({ type: 'challenge-resumed', payload: info }));
 
   chromium.on('auto-session-saved', ({ profileId, snapshot }) => {
     if (vault.getSnapshot()) {
-      vault.updateSnapshot((ws) => ({
-        ...normalizeWorkspaceSnapshot(ws),
-        profiles: ws.profiles.map((p) =>
+      workspaceService.mutate((base) => ({
+        ...base,
+        profiles: base.profiles.map((p) =>
           p.id === profileId ? { ...p, savedSession: snapshot, updatedAt: new Date().toISOString() } : p,
         ),
       }));
@@ -368,17 +309,13 @@ export async function startWorkbenchServer(
     }
   });
 
+  // WebSocket Transport Setup
   httpServer.on('upgrade', (request, socket, head) => {
-    const reqUrl = request.url || '/';
-    const pathname = reqUrl.split('?')[0];
+    const pathname = (request.url || '/').split('?')[0];
     if (pathname === '/ws') {
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
+      wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
     } else if (pathname === '/ws-echo') {
-      wssEcho.handleUpgrade(request, socket, head, (ws) => {
-        wssEcho.emit('connection', ws, request);
-      });
+      wssEcho.handleUpgrade(request, socket, head, (ws) => wssEcho.emit('connection', ws, request));
     } else {
       socket.destroy();
     }
@@ -390,34 +327,14 @@ export async function startWorkbenchServer(
       if (isBinary) {
         ws.send(data, { binary: true });
       } else {
-        const text = data.toString('utf8');
-        ws.send(JSON.stringify({ echo: text, serverTs: new Date().toISOString() }));
+        ws.send(JSON.stringify({ echo: data.toString('utf8'), serverTs: new Date().toISOString() }));
       }
     });
   });
 
   wss.on('connection', (ws) => {
     clients.add(ws);
-    ws.send(
-      JSON.stringify({
-        type: 'init',
-        payload: {
-          ...getStatePayload(),
-          networkLogs: networkBuffer.slice(0, 100),
-          consoleLogs: consoleBuffer.slice(0, 100),
-          scrapedNetwork: scrapeLogger.scrapedNetwork.slice(0, 100),
-          storageChanges: scrapeLogger.storageChanges.slice(0, 100),
-          messagingRecords: scrapeLogger.messagingRecords.slice(0, 100),
-          scriptEvents: scrapeLogger.scriptEvents.slice(0, 120),
-          scrapedAssets: scrapeLogger.scrapedAssets.slice(0, 150),
-          wsFrames: wsFramesBuffer.slice(0, 150),
-          wsConnections: Array.from(wsConnectionsMap.values()),
-          activeLoadTest: loadTester.getLatestSummary(),
-          activeFuzzRun: fuzzRunner.getLatestSummary(),
-        },
-      }),
-    );
-
+    ws.send(JSON.stringify({ type: 'init', payload: getBootstrapPayload() }));
     void chromium.captureSingleFrameFallback();
 
     ws.on('message', async (raw) => {
@@ -440,6 +357,7 @@ export async function startWorkbenchServer(
 
   const workbenchContext: WorkbenchContext = {
     vault,
+    workspaceService,
     chromium,
     scrapeLogger,
     extensionStore,
@@ -462,27 +380,28 @@ export async function startWorkbenchServer(
     getProxyHeaderRules,
     getExtensions,
     getStatePayload,
+    getBootstrapPayload,
+    syncAllRuntimePolicies,
     broadcastWs,
   };
 
-  // Register built-in QA Sandbox Target Pages and modular API routes
+  // Register built-in QA Sandbox Target Pages and modular domain API routers
   registerSandboxRoutes(app);
   registerBrowserRoutes(app, workbenchContext);
+  registerScrapeRoutes(app, workbenchContext);
+  registerProxyPolicyRoutes(app, workbenchContext);
   registerInspectorRoutes(app, workbenchContext);
   registerAutomationRoutes(app, workbenchContext);
 
-  // Express JSON error fallback for malformed JSON request bodies or unhandled errors
+  // Express JSON error fallback for HttpError, malformed JSON bodies, or unhandled errors
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) {
       next(err);
       return;
     }
-    const status =
-      typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status: unknown }).status === 'number'
-        ? (err as { status: number }).status
-        : 500;
-    const message = err instanceof Error ? err.message : 'Unexpected server error';
-    res.status(status).json({ error: message });
+    res.status(resolveErrorStatus(err, 500)).json({
+      error: resolveErrorMessage(err, 'Unexpected server error'),
+    });
   });
 
   // Mount Vite middleware in development or static dist in production

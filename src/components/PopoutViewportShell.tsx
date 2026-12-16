@@ -1,11 +1,13 @@
 import React from 'react';
 import { ArrowLeft, Square, Video } from 'lucide-react';
 import type { BrowserRuntimeStatus, ScreencastFrame } from '../hooks/useWorkbenchSocket';
-import type { BrowserProfile, ThrottlingConfig } from '../shared/types';
+import type { CustomDevicePresetInput } from '../shared/devices';
+import type { BrowserProfile, DevicePreset, ThrottlingConfig } from '../shared/types';
 import { BrowserViewport } from './BrowserViewport';
 
 interface PopoutViewportShellProps {
   activeProfile: BrowserProfile;
+  customDevicePresets: DevicePreset[];
   proxyPort: number;
   browserStatus: BrowserRuntimeStatus;
   latestFrame: ScreencastFrame | null;
@@ -22,6 +24,9 @@ interface PopoutViewportShellProps {
   onToggleMacroRecord: () => void;
   onSaveSession: () => void;
   onChangeViewport: (width: number, height: number) => void;
+  onApplyDeviceProfile: (updated: BrowserProfile, options?: { reload?: boolean; toast?: string }) => Promise<void>;
+  onSaveCustomDevicePreset: (input: CustomDevicePresetInput) => Promise<DevicePreset>;
+  onDeleteCustomDevicePreset: (id: string) => Promise<void>;
   onChangeThrottling: (throttling: ThrottlingConfig) => void;
   sendMouse: (payload: {
     type: 'mouseMoved' | 'mousePressed' | 'mouseReleased' | 'mouseWheel';
@@ -37,6 +42,7 @@ interface PopoutViewportShellProps {
 
 export const PopoutViewportShell: React.FC<PopoutViewportShellProps> = ({
   activeProfile,
+  customDevicePresets,
   proxyPort,
   browserStatus,
   latestFrame,
@@ -53,6 +59,9 @@ export const PopoutViewportShell: React.FC<PopoutViewportShellProps> = ({
   onToggleMacroRecord,
   onSaveSession,
   onChangeViewport,
+  onApplyDeviceProfile,
+  onSaveCustomDevicePreset,
+  onDeleteCustomDevicePreset,
   onChangeThrottling,
   sendMouse,
   sendKey,
@@ -103,6 +112,7 @@ export const PopoutViewportShell: React.FC<PopoutViewportShellProps> = ({
         <BrowserViewport
           isPopout
           profile={activeProfile}
+          customDevicePresets={customDevicePresets}
           browserStatus={browserStatus}
           latestFrame={latestFrame}
           challengePaused={challengePaused}
@@ -115,6 +125,9 @@ export const PopoutViewportShell: React.FC<PopoutViewportShellProps> = ({
           onToggleMacroRecord={onToggleMacroRecord}
           onSaveSession={onSaveSession}
           onChangeViewport={onChangeViewport}
+          onApplyDeviceProfile={onApplyDeviceProfile}
+          onSaveCustomDevicePreset={onSaveCustomDevicePreset}
+          onDeleteCustomDevicePreset={onDeleteCustomDevicePreset}
           onChangeThrottling={onChangeThrottling}
           sendMouse={sendMouse}
           sendKey={sendKey}

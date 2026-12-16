@@ -134,13 +134,58 @@ export interface SavedSessionState {
   sessionStorage: Record<string, string>;
 }
 
+export type DeviceCategory = 'mobile' | 'tablet' | 'foldable' | 'desktop' | 'bot';
+
+export type DeviceFoldVariant = 'book' | 'clamshell' | 'dual-screen' | 'cover';
+
+export interface UserAgentPreset {
+  id: string;
+  label: string;
+  shortLabel: string;
+  category: DeviceCategory;
+  browser: string;
+  os: string;
+  userAgent: string;
+  platform: string;
+  isMobile: boolean;
+}
+
+export interface DevicePreset {
+  id: string;
+  name: string;
+  category: DeviceCategory;
+  vendor: string;
+  os: string;
+  browser: string;
+  width: number;
+  height: number;
+  deviceScaleFactor: number;
+  isMobile: boolean;
+  hasTouch: boolean;
+  userAgent: string;
+  platform: string;
+  hardwareConcurrency: number;
+  deviceMemory: number;
+  webglVendor: string;
+  webglRenderer: string;
+  tlsPreset: TlsPresetId;
+  foldVariant?: DeviceFoldVariant;
+  isCustom?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface BrowserProfile {
   id: string;
   name: string;
   environment: 'local' | 'staging' | 'production' | 'privacy';
+  devicePresetId?: string;
   userAgent: string;
   viewportWidth: number;
   viewportHeight: number;
+  deviceScaleFactor?: number;
+  isMobile?: boolean;
+  hasTouch?: boolean;
   webrtcMode: WebRTCMode;
   fingerprint: FingerprintConfig;
   customHeaders: CustomHeader[];
@@ -180,9 +225,38 @@ export interface ConsoleLogEntry {
   id: string;
   timestamp: string;
   level: 'info' | 'warn' | 'error' | 'debug';
-  source: 'browser' | 'proxy' | 'macro' | 'privacy' | 'vault';
+  source: 'browser' | 'proxy' | 'macro' | 'privacy' | 'vault' | 'terminal';
   message: string;
   detail?: string;
+}
+
+export interface ConsoleEvalResult {
+  ok: boolean;
+  expression: string;
+  resultType: string;
+  subtype?: string;
+  output: string;
+  durationMs: number;
+  error?: string;
+  tabId?: string;
+  url?: string;
+  timestamp: string;
+}
+
+export type TerminalMode = 'js' | 'cli';
+
+export type TerminalEntryKind = 'input' | 'result' | 'cli' | 'error' | 'log';
+
+export interface TerminalEntry {
+  id: string;
+  timestamp: string;
+  kind: TerminalEntryKind;
+  level: 'info' | 'warn' | 'error' | 'debug';
+  source: ConsoleLogEntry['source'];
+  text: string;
+  meta?: string;
+  resultType?: string;
+  durationMs?: number;
 }
 
 export type MacroActionType = 'goto' | 'click' | 'fill' | 'press' | 'wait' | 'assertText' | 'pauseForChallenge' | 'screenshot';
@@ -294,6 +368,7 @@ export interface WorkspaceSnapshot {
   oauthTokens?: OAuthTokenEntry[];
   mockRules?: MockRule[];
   proxyHeaderRules?: ProxyHeaderRule[];
+  customDevicePresets?: DevicePreset[];
 }
 
 export interface OAuthTokenEntry {

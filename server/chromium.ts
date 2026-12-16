@@ -3,6 +3,14 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  DEFAULT_CONSOLE_EVAL_TIMEOUT_MS,
+  formatCdpEvaluation,
+  truncateConsoleOutput,
+  type CdpExceptionDetailsLike,
+  type CdpRemoteObjectLike,
+} from '../src/shared/consoleTerminal';
+import { resolveProfileDeviceMetrics } from '../src/shared/devices';
+import {
   clampMockDelayMs,
   clampMockStatusCode,
   getStatusTextForCode,
@@ -25,6 +33,7 @@ import type {
   BrowserProfile,
   BrowserTabInfo,
   ChromiumExtension,
+  ConsoleEvalResult,
   ConsoleLogEntry,
   CookieItem,
   InterceptedRequest,
@@ -53,6 +62,15 @@ import {
   MACRO_RECORDER_SCRIPT,
   resolveChromiumExecutable,
 } from './cdpClient';
+import { ChromiumAutomationRunner } from './chromiumAutomation';
+import {
+  captureSessionSnapshotFromCdp,
+  collectPageAssetsFromCdp,
+  collectStorageSnapshotFromCdp,
+  restoreSessionSnapshotToCdp,
+  type PageAssetCollectionResult,
+  type StorageSnapshotResult,
+} from './chromiumCollector';
 import { RequestInterceptorManager, type ResolveInterceptResult } from './interceptorManager';
 
 const MAX_PENDING_CDP_REQUESTS = 500;
@@ -94,9 +112,7 @@ export class ChromiumEngine extends EventEmitter {
   private proxyHeaderRules: ProxyHeaderRule[];
   private extensions: ChromiumExtension[];
   private isMacroRecording = false;
-  private isAutomationRunning = false;
-  private abortAutomation = false;
-  private challengeResolver: ((resumed: boolean) => void) | null = null;
+  private readonly automationRunner = new ChromiumAutomationRunner();
   private lastFrameBase64: string | null = null;
   private lastCookieMap = new Map<string, string>();
   private launchQueue: Promise<void> = Promise.resolve();
@@ -190,8 +206,8 @@ export class ChromiumEngine extends EventEmitter {
       currentUrl: active?.url || 'about:blank',
       profileId: this.activeProfile.id,
       isMacroRecording: this.isMacroRecording,
-      isAutomationRunning: this.isAutomationRunning,
-      challengePaused: this.challengeResolver !== null,
+      isAutomationRunning: this.automationRunner.isRunning(),
+      challengePaused: this.automationRunner.isChallengePaused(),
       activeTabId: this.activeTabId,
       tabs: this.getTabs(),
     };
@@ -473,11 +489,7 @@ export class ChromiumEngine extends EventEmitter {
   }
 
   public async stop(): Promise<void> {
-    this.abortAutomation = true;
-    if (this.challengeResolver) {
-      this.challengeResolver(false);
-      this.challengeResolver = null;
-    }
+    this.automationRunner.stop();
     this.interceptor.clearAll();
     for (const tab of this.tabs) {
       tab.cdp.close();
@@ -1129,12 +1141,25 @@ export class ChromiumEngine extends EventEmitter {
     const profile = this.activeProfile;
     const plugins = this.activePlugins;
 
+    const metrics = resolveProfileDeviceMetrics(profile);
+
     await tab.cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: profile.viewportWidth,
-      height: profile.viewportHeight,
-      deviceScaleFactor: 1,
-      mobile: profile.viewportWidth <= 480,
+      width: metrics.width,
+      height: metrics.height,
+      deviceScaleFactor: metrics.deviceScaleFactor,
+      mobile: metrics.isMobile,
+      screenWidth: metrics.width,
+      screenHeight: metrics.height,
     });
+
+    try {
+      await tab.cdp.send('Emulation.setTouchEmulationEnabled', {
+        enabled: metrics.hasTouch,
+        maxTouchPoints: metrics.hasTouch ? 5 : 0,
+      });
+    } catch {
+      // Ignore if touch emulation is unsupported
+    }
 
     await tab.cdp.send('Emulation.setUserAgentOverride', {
       userAgent: profile.userAgent,
@@ -1269,6 +1294,7 @@ export class ChromiumEngine extends EventEmitter {
       await this.applySettingsToTab(tab);
     }
     await this.startScreencast();
+    await this.captureSingleFrameFallback();
   }
 
   public async updateRuntimePolicies(options: {
@@ -1294,314 +1320,15 @@ export class ChromiumEngine extends EventEmitter {
     }
   }
 
-  public async collectStorageSnapshot(): Promise<{
-    url: string;
-    cookies: CookieItem[];
-    localStorage: Record<string, string>;
-    sessionStorage: Record<string, string>;
-    indexedDB: string[];
-    cacheStorage: string[];
-    serviceWorkers: string[];
-  }> {
+  public async collectStorageSnapshot(): Promise<StorageSnapshotResult> {
     const active = this.getActiveTab();
     const cookies = await this.getCookies();
-    if (!active) {
-      return {
-        url: 'about:blank',
-        cookies,
-        localStorage: {},
-        sessionStorage: {},
-        indexedDB: [],
-        cacheStorage: [],
-        serviceWorkers: [],
-      };
-    }
-
-    let evaluated = {
-      localStorage: {} as Record<string, string>,
-      sessionStorage: {} as Record<string, string>,
-      indexedDB: [] as string[],
-      cacheStorage: [] as string[],
-      serviceWorkers: [] as string[],
-    };
-
-    try {
-      const res = await active.cdp.send<{
-        result?: {
-          value?: typeof evaluated;
-        };
-      }>('Runtime.evaluate', {
-        awaitPromise: true,
-        returnByValue: true,
-        expression: `(async () => {
-          const localStorageObj = {};
-          const sessionStorageObj = {};
-          try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) localStorageObj[k] = localStorage.getItem(k) || ''; } } catch (_) {}
-          try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); if (k) sessionStorageObj[k] = sessionStorage.getItem(k) || ''; } } catch (_) {}
-          let idbNames = [];
-          try {
-            if (indexedDB && indexedDB.databases) {
-              const dbs = await indexedDB.databases();
-              idbNames = dbs.map(d => (d.name || 'unnamed') + ' (v' + (d.version || 1) + ')');
-            }
-          } catch (_) {}
-          let cacheNames = [];
-          try {
-            if (window.caches && caches.keys) {
-              cacheNames = await caches.keys();
-            }
-          } catch (_) {}
-          let swScopes = [];
-          try {
-            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
-              const regs = await navigator.serviceWorker.getRegistrations();
-              swScopes = regs.map(r => (r.active && r.active.scriptURL) || r.scope || 'registered');
-            }
-          } catch (_) {}
-          return {
-            localStorage: localStorageObj,
-            sessionStorage: sessionStorageObj,
-            indexedDB: idbNames,
-            cacheStorage: cacheNames,
-            serviceWorkers: swScopes,
-          };
-        })()`,
-      });
-      if (res.result?.value) {
-        evaluated = res.result.value;
-      }
-    } catch {
-      // Ignore cross-origin / about:blank
-    }
-
-    return {
-      url: active.url,
-      cookies,
-      ...evaluated,
-    };
+    return collectStorageSnapshotFromCdp(active?.cdp || null, active?.url || 'about:blank', cookies);
   }
 
-  public async collectPageAssetsAndResources(): Promise<{
-    pageUrl: string;
-    assets: Array<{
-      url: string;
-      pageUrl: string;
-      mimeType: string;
-      cdpResourceType?: string;
-      data: Buffer;
-      source: 'cdp-resource-tree' | 'dom-inline' | 'dom-snapshot';
-      suggestedName?: string;
-    }>;
-  }> {
+  public async collectPageAssetsAndResources(): Promise<PageAssetCollectionResult> {
     const active = this.getActiveTab();
-    if (!active) {
-      return { pageUrl: 'about:blank', assets: [] };
-    }
-
-    const pageUrl = active.url || 'about:blank';
-    const maxBytes = resolveMaxAssetSizeBytes(this.scrapeConfig);
-    const maxSvgDomChars = Math.min(maxBytes, 20 * 1024 * 1024);
-    const maxDataUriChars = Math.min(Math.ceil(maxBytes * 1.4), 30 * 1024 * 1024);
-    const collected: Array<{
-      url: string;
-      pageUrl: string;
-      mimeType: string;
-      cdpResourceType?: string;
-      data: Buffer;
-      source: 'cdp-resource-tree' | 'dom-inline' | 'dom-snapshot';
-      suggestedName?: string;
-    }> = [];
-
-    // 1. Collect loaded browser resources via CDP Page.getResourceTree + Page.getResourceContent
-    try {
-      interface CdpFrameTree {
-        frame: { id: string; url: string };
-        resources?: Array<{ url: string; type?: string; mimeType?: string; contentSize?: number }>;
-        childFrames?: CdpFrameTree[];
-      }
-      const treeRes = await active.cdp.send<{ frameTree?: CdpFrameTree }>('Page.getResourceTree');
-      const resourceTargets: Array<{ frameId: string; url: string; type: string; mimeType: string }> = [];
-
-      const walk = (node?: CdpFrameTree) => {
-        if (!node) return;
-        if (node.frame?.id && node.frame.url && !node.frame.url.startsWith('about:')) {
-          resourceTargets.push({
-            frameId: node.frame.id,
-            url: node.frame.url,
-            type: 'Document',
-            mimeType: 'text/html',
-          });
-        }
-        for (const r of node.resources || []) {
-          if (!r.url || r.url.startsWith('about:')) continue;
-          if (typeof r.contentSize === 'number' && r.contentSize > maxBytes) continue;
-          resourceTargets.push({
-            frameId: node.frame.id,
-            url: r.url,
-            type: r.type || 'Other',
-            mimeType: r.mimeType || 'application/octet-stream',
-          });
-        }
-        for (const child of node.childFrames || []) {
-          walk(child);
-        }
-      };
-
-      walk(treeRes.frameTree);
-
-      const seenResourceUrls = new Set<string>();
-      for (const item of resourceTargets.slice(0, 120)) {
-        if (seenResourceUrls.has(item.url)) continue;
-        seenResourceUrls.add(item.url);
-        try {
-          const contentRes = await active.cdp.send<{ content?: string; base64Encoded?: boolean }>(
-            'Page.getResourceContent',
-            { frameId: item.frameId, url: item.url },
-          );
-          if (typeof contentRes.content !== 'string') continue;
-          const data = contentRes.base64Encoded
-            ? Buffer.from(contentRes.content, 'base64')
-            : Buffer.from(contentRes.content, 'utf8');
-          if (data.length === 0 || data.length > maxBytes) continue;
-          collected.push({
-            url: item.url,
-            pageUrl,
-            mimeType: item.mimeType,
-            cdpResourceType: item.type,
-            data,
-            source: 'cdp-resource-tree',
-          });
-        } catch {
-          // Some resources may not have cached content in the renderer
-        }
-      }
-    } catch {
-      // Ignore CDP resource tree errors on restricted pages
-    }
-
-    // 2. Capture live rendered DOM HTML + inline stylesheets, scripts, SVGs, and embedded data-URI images
-    try {
-      const domRes = await active.cdp.send<{
-        result?: {
-          value?: {
-            pageUrl: string;
-            html: string;
-            inlineStyles: string[];
-            inlineScripts: string[];
-            inlineSvgs: string[];
-            dataUriImages: Array<{ src: string; alt?: string }>;
-          };
-        };
-      }>('Runtime.evaluate', {
-        returnByValue: true,
-        expression: `(() => {
-          const html = document.documentElement ? '<!doctype html>\\n' + document.documentElement.outerHTML : '';
-          const inlineStyles = Array.from(document.querySelectorAll('style'))
-            .map((el) => (el.textContent || '').trim())
-            .filter((s) => s.length > 0)
-            .slice(0, 20);
-          const inlineScripts = Array.from(document.querySelectorAll('script:not([src])'))
-            .map((el) => (el.textContent || '').trim())
-            .filter((s) => s.length > 0)
-            .slice(0, 20);
-          const inlineSvgs = Array.from(document.querySelectorAll('svg'))
-            .map((el) => el.outerHTML || '')
-            .filter((s) => s.length > 0 && s.length <= ${maxSvgDomChars})
-            .slice(0, 25);
-          const dataUriImages = Array.from(document.querySelectorAll('img[src^="data:image/"]'))
-            .map((el) => ({ src: el.getAttribute('src') || '', alt: el.getAttribute('alt') || '' }))
-            .filter((i) => i.src.length > 24 && i.src.length <= ${maxDataUriChars})
-            .slice(0, 20);
-          return { pageUrl: window.location.href, html, inlineStyles, inlineScripts, inlineSvgs, dataUriImages };
-        })()`,
-      });
-
-      const val = domRes.result?.value;
-      if (val) {
-        if (val.html) {
-          const htmlBuf = Buffer.from(val.html, 'utf8');
-          if (htmlBuf.length <= maxBytes) {
-            collected.push({
-              url: `${val.pageUrl || pageUrl}#rendered-dom`,
-              pageUrl: val.pageUrl || pageUrl,
-              mimeType: 'text/html',
-              cdpResourceType: 'Document',
-              data: htmlBuf,
-              source: 'dom-snapshot',
-              suggestedName: 'rendered-dom.html',
-            });
-          }
-        }
-        val.inlineStyles.forEach((css, idx) => {
-          const buf = Buffer.from(css, 'utf8');
-          if (buf.length > 0 && buf.length <= maxBytes) {
-            collected.push({
-              url: `${val.pageUrl || pageUrl}#inline-style-${idx + 1}`,
-              pageUrl: val.pageUrl || pageUrl,
-              mimeType: 'text/css',
-              cdpResourceType: 'Stylesheet',
-              data: buf,
-              source: 'dom-inline',
-              suggestedName: `inline-style-${idx + 1}.css`,
-            });
-          }
-        });
-        val.inlineScripts.forEach((js, idx) => {
-          const buf = Buffer.from(js, 'utf8');
-          if (buf.length > 0 && buf.length <= maxBytes) {
-            collected.push({
-              url: `${val.pageUrl || pageUrl}#inline-script-${idx + 1}`,
-              pageUrl: val.pageUrl || pageUrl,
-              mimeType: 'application/javascript',
-              cdpResourceType: 'Script',
-              data: buf,
-              source: 'dom-inline',
-              suggestedName: `inline-script-${idx + 1}.js`,
-            });
-          }
-        });
-        val.inlineSvgs.forEach((svg, idx) => {
-          const buf = Buffer.from(svg, 'utf8');
-          if (buf.length > 0 && buf.length <= maxBytes) {
-            collected.push({
-              url: `${val.pageUrl || pageUrl}#inline-svg-${idx + 1}`,
-              pageUrl: val.pageUrl || pageUrl,
-              mimeType: 'image/svg+xml',
-              cdpResourceType: 'Image',
-              data: buf,
-              source: 'dom-inline',
-              suggestedName: `inline-svg-${idx + 1}.svg`,
-            });
-          }
-        });
-        val.dataUriImages.forEach((img, idx) => {
-          const match = img.src.match(/^data:(image\/[a-zA-Z0-9.+-]+)(;base64)?,(.*)$/s);
-          if (!match) return;
-          const mime = match[1].toLowerCase();
-          const isB64 = Boolean(match[2]);
-          const payload = match[3];
-          try {
-            const buf = isB64 ? Buffer.from(payload, 'base64') : Buffer.from(decodeURIComponent(payload), 'utf8');
-            if (buf.length > 0 && buf.length <= maxBytes) {
-              collected.push({
-                url: `${val.pageUrl || pageUrl}#data-image-${idx + 1}`,
-                pageUrl: val.pageUrl || pageUrl,
-                mimeType: mime,
-                cdpResourceType: 'Image',
-                data: buf,
-                source: 'dom-inline',
-              });
-            }
-          } catch {
-            // Skip malformed data URI
-          }
-        });
-      }
-    } catch {
-      // Ignore DOM evaluation errors on restricted pages
-    }
-
-    return { pageUrl, assets: collected };
+    return collectPageAssetsFromCdp(active?.cdp || null, active?.url || 'about:blank', this.scrapeConfig);
   }
 
   public async navigate(rawUrl: string): Promise<string> {
@@ -1761,230 +1488,164 @@ export class ChromiumEngine extends EventEmitter {
   public async captureSessionSnapshot(): Promise<SavedSessionState> {
     const active = this.getActiveTab();
     const cookies = await this.getCookies();
-    let localStorageData: Record<string, string> = {};
-    let sessionStorageData: Record<string, string> = {};
-    if (active) {
-      try {
-        const res = await active.cdp.send<{ result?: { value?: { local: Record<string, string>; session: Record<string, string> } } }>(
-          'Runtime.evaluate',
-          {
-            expression: `(() => {
-              const local = {}; const session = {};
-              try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) local[k] = localStorage.getItem(k) || ''; } } catch(_) {}
-              try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); if (k) session[k] = sessionStorage.getItem(k) || ''; } } catch(_) {}
-              return { local, session };
-            })()`,
-            returnByValue: true,
-          },
-        );
-        localStorageData = res.result?.value?.local || {};
-        sessionStorageData = res.result?.value?.session || {};
-      } catch {
-        // Ignore
-      }
-    }
-    return {
-      savedAt: new Date().toISOString(),
-      url: active?.url || 'about:blank',
-      cookies,
-      localStorage: localStorageData,
-      sessionStorage: sessionStorageData,
-    };
+    return captureSessionSnapshotFromCdp(active?.cdp || null, active?.url || 'about:blank', cookies);
   }
 
   public async restoreSessionSnapshot(snapshot: SavedSessionState): Promise<void> {
     const active = this.getActiveTab();
     if (!active) return;
-    await this.clearAllCookies();
-    for (const c of snapshot.cookies || []) {
-      try {
-        await this.setCookie(c);
-      } catch {
-        // Skip invalid cookie
-      }
-    }
-    if (active.sessionRestoreScriptId) {
-      try {
-        await active.cdp.send('Page.removeScriptToEvaluateOnNewDocument', {
-          identifier: active.sessionRestoreScriptId,
-        });
-      } catch {
-        // Ignore
-      }
-      active.sessionRestoreScriptId = null;
-    }
-    if (Object.keys(snapshot.localStorage || {}).length > 0 || Object.keys(snapshot.sessionStorage || {}).length > 0) {
-      const payload = JSON.stringify({
-        local: snapshot.localStorage || {},
-        session: snapshot.sessionStorage || {},
-      });
-      const added = await active.cdp.send<{ identifier?: string }>('Page.addScriptToEvaluateOnNewDocument', {
-        source: `(() => {
-          try {
-            const data = ${payload};
-            for (const [k, v] of Object.entries(data.local)) localStorage.setItem(k, String(v));
-            for (const [k, v] of Object.entries(data.session)) sessionStorage.setItem(k, String(v));
-          } catch (_) {}
-        })();`,
-      });
-      active.sessionRestoreScriptId = added?.identifier || null;
-    }
+    active.sessionRestoreScriptId = await restoreSessionSnapshotToCdp(
+      active.cdp,
+      snapshot,
+      active.sessionRestoreScriptId,
+      {
+        clearAllCookies: () => this.clearAllCookies(),
+        setCookie: (cookie) => this.setCookie(cookie),
+      },
+    );
   }
 
   public resumeChallenge(): void {
-    if (this.challengeResolver) {
-      const resolver = this.challengeResolver;
-      this.challengeResolver = null;
-      resolver(true);
-    }
+    this.automationRunner.resumeChallenge();
   }
 
   public stopAutomation(): void {
-    this.abortAutomation = true;
-    if (this.challengeResolver) {
-      const resolver = this.challengeResolver;
-      this.challengeResolver = null;
-      resolver(false);
+    this.automationRunner.stop();
+  }
+
+  public async evaluateConsoleExpression(
+    expression: string,
+    options?: { awaitPromise?: boolean; timeoutMs?: number },
+  ): Promise<ConsoleEvalResult> {
+    const active = this.getActiveTab();
+    if (!active) {
+      throw new Error('Chromium browser is not running yet.');
     }
+
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_CONSOLE_EVAL_TIMEOUT_MS;
+    const awaitPromise = options?.awaitPromise !== false;
+    const startedAt = Date.now();
+
+    type RawEvalResp = {
+      result?: CdpRemoteObjectLike & { objectId?: string };
+      exceptionDetails?: CdpExceptionDetailsLike;
+    };
+
+    const evalPromise = active.cdp.send<RawEvalResp>('Runtime.evaluate', {
+      expression,
+      includeCommandLineAPI: true,
+      awaitPromise,
+      returnByValue: false,
+      generatePreview: true,
+      userGesture: true,
+      timeout: timeoutMs,
+    });
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const timeoutGuard = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(`Console evaluation timed out after ${timeoutMs}ms.`));
+      }, timeoutMs + 1500);
+    });
+
+    let raw: RawEvalResp;
+    try {
+      raw = await Promise.race([evalPromise, timeoutGuard]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    const durationMs = Date.now() - startedAt;
+    const objectId = raw.result?.objectId;
+
+    // Safely serialize plain objects/arrays without re-evaluating user code
+    let enrichedResult: CdpRemoteObjectLike | undefined = raw.result;
+    if (
+      !raw.exceptionDetails &&
+      objectId &&
+      raw.result?.type === 'object' &&
+      raw.result.subtype !== 'null' &&
+      raw.result.subtype !== 'node' &&
+      raw.result.subtype !== 'error' &&
+      raw.result.className !== 'Window'
+    ) {
+      try {
+        const serialized = await active.cdp.send<{ result?: { value?: string } }>('Runtime.callFunctionOn', {
+          objectId,
+          returnByValue: true,
+          functionDeclaration: `function() {
+            const seen = new WeakSet();
+            try {
+              const out = JSON.stringify(this, (_k, v) => {
+                if (typeof v === 'bigint') return v.toString() + 'n';
+                if (typeof v === 'function') return '[Function ' + (v.name || 'anonymous') + ']';
+                if (typeof v === 'object' && v !== null) {
+                  if (seen.has(v)) return '[Circular]';
+                  seen.add(v);
+                }
+                return v;
+              }, 2);
+              return typeof out === 'string' ? out.slice(0, 32500) : null;
+            } catch {
+              return null;
+            }
+          }`,
+        });
+        if (typeof serialized.result?.value === 'string' && serialized.result.value.length > 0) {
+          enrichedResult = {
+            ...raw.result,
+            description: truncateConsoleOutput(serialized.result.value),
+            value: undefined,
+            preview: undefined,
+          };
+        }
+      } catch {
+        // Fall back to CDP preview/description
+      }
+    }
+
+    if (objectId) {
+      void active.cdp.send('Runtime.releaseObject', { objectId }).catch(() => {});
+    }
+
+    const formatted = formatCdpEvaluation(enrichedResult, raw.exceptionDetails);
+    setTimeout(() => void this.captureSingleFrameFallback(), 120);
+
+    return {
+      ok: formatted.ok,
+      expression,
+      resultType: formatted.resultType,
+      subtype: formatted.subtype,
+      output: formatted.output,
+      error: formatted.error,
+      durationMs,
+      tabId: active.id,
+      url: active.url,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   public async runAutomationSteps(steps: MacroStep[]): Promise<{ ok: boolean; completed: number; message: string }> {
-    const active = this.getActiveTab();
-    if (!active) {
-      return { ok: false, completed: 0, message: 'Chromium is not running.' };
-    }
-    if (this.isAutomationRunning) {
-      return { ok: false, completed: 0, message: 'An automation run is already in progress.' };
-    }
-
-    this.isAutomationRunning = true;
-    this.abortAutomation = false;
-    let completed = 0;
-
-    const logMacro = (level: ConsoleLogEntry['level'], message: string) => {
-      this.emit('console', {
-        id: `mac-${++cdpLogSeq}`,
-        timestamp: new Date().toISOString(),
-        level,
-        source: 'macro',
-        message,
-      } satisfies ConsoleLogEntry);
-    };
-
-    try {
-      for (const step of steps) {
-        if (!step.enabled) continue;
-        if (this.abortAutomation) {
-          logMacro('warn', 'Automation run aborted by user.');
-          return { ok: false, completed, message: 'Aborted' };
-        }
-
-        const tab = this.getActiveTab();
-        if (!tab) throw new Error('Active tab closed during automation.');
-
-        this.emit('automation-step', { stepId: step.id, status: 'running', description: step.description });
-        logMacro('info', `Executing: ${step.description}`);
-
-        if (step.action === 'goto' && step.value) {
-          await this.navigate(step.value);
-          await new Promise((r) => setTimeout(r, 750));
-        } else if (step.action === 'wait') {
-          await new Promise((r) => setTimeout(r, Math.min(10000, Math.max(50, Number(step.value) || 300))));
-        } else if (step.action === 'click' && step.selector) {
-          const ok = await tab.cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
-            expression: `(() => {
-              const el = document.querySelector(${JSON.stringify(step.selector)});
-              if (!el) return false;
-              el.scrollIntoView({ block: 'center' });
-              el.click();
-              return true;
-            })()`,
-            returnByValue: true,
-          });
-          if (!ok.result?.value) {
-            throw new Error(`Element not found for click: ${step.selector}`);
-          }
-          await new Promise((r) => setTimeout(r, 250));
-        } else if (step.action === 'fill' && step.selector) {
-          const ok = await tab.cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
-            expression: `(() => {
-              const el = document.querySelector(${JSON.stringify(step.selector)});
-              if (!el) return false;
-              el.focus();
-              el.value = ${JSON.stringify(step.value || '')};
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              return true;
-            })()`,
-            returnByValue: true,
-          });
-          if (!ok.result?.value) {
-            throw new Error(`Input not found for fill: ${step.selector}`);
-          }
-          await new Promise((r) => setTimeout(r, 150));
-        } else if (step.action === 'press') {
-          await this.dispatchKey({ type: 'keyDown', key: step.value || 'Enter' });
-          await this.dispatchKey({ type: 'keyUp', key: step.value || 'Enter' });
-        } else if (step.action === 'assertText' && step.selector) {
-          const check = await tab.cdp.send<{ result?: { value?: { found: boolean; actual: string } } }>('Runtime.evaluate', {
-            expression: `(() => {
-              const el = document.querySelector(${JSON.stringify(step.selector)});
-              if (!el) return { found: false, actual: '' };
-              return { found: true, actual: (el.textContent || '').trim() };
-            })()`,
-            returnByValue: true,
-          });
-          const actual = check.result?.value?.actual || '';
-          if (!check.result?.value?.found || !actual.includes(step.value || '')) {
-            throw new Error(`Assertion failed on ${step.selector}: expected "${step.value}", got "${actual}"`);
-          }
-        } else if (step.action === 'pauseForChallenge') {
-          const selector = step.selector || '[data-qa-challenge], .g-recaptcha, .h-captcha, .cf-turnstile';
-          const detected = await tab.cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
-            expression: `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
-            returnByValue: true,
-          });
-          if (detected.result?.value && this.activeProfile.challengeConfig.autoPauseOnDetection) {
-            const alreadyCleared = await tab.cdp.send<{ result?: { value?: boolean } }>('Runtime.evaluate', {
-              expression: `Boolean(document.querySelector('#human-check:checked'))`,
-              returnByValue: true,
-            });
-            if (!alreadyCleared.result?.value) {
-              logMacro('warn', 'Challenge detected — paused for manual human verification in live viewport.');
-              this.emit('challenge-paused', { selector, url: tab.url });
-              const resumed = await new Promise<boolean>((resolve) => {
-                this.challengeResolver = resolve;
-              });
-              this.emit('challenge-resumed', { resumed });
-              if (!resumed) {
-                return { ok: false, completed, message: 'Aborted during challenge verification.' };
-              }
-              if (this.activeProfile.challengeConfig.autoSaveSessionAfterSolve) {
-                const snap = await this.captureSessionSnapshot();
-                this.emit('auto-session-saved', { profileId: this.activeProfile.id, snapshot: snap });
-              }
-            } else {
-              logMacro('info', 'Staging challenge pre-verified via profile bypass configuration.');
-            }
-          }
-        } else if (step.action === 'screenshot') {
-          await this.captureSingleFrameFallback();
-        }
-
-        await this.captureSingleFrameFallback();
-        completed++;
-        this.emit('automation-step', { stepId: step.id, status: 'done', description: step.description });
-      }
-
-      logMacro('info', `Completed ${completed} automation steps cleanly.`);
-      return { ok: true, completed, message: `Completed ${completed} steps.` };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Automation failed';
-      logMacro('error', msg);
-      this.emit('automation-step', { stepId: '', status: 'error', description: msg });
-      return { ok: false, completed, message: msg };
-    } finally {
-      this.isAutomationRunning = false;
-    }
+    return this.automationRunner.runSteps(steps, {
+      getActiveTab: () => this.getActiveTab(),
+      getActiveProfile: () => this.activeProfile,
+      navigate: (url) => this.navigate(url),
+      dispatchKey: (payload) => this.dispatchKey(payload),
+      captureSingleFrameFallback: () => this.captureSingleFrameFallback(),
+      captureSessionSnapshot: () => this.captureSessionSnapshot(),
+      emitConsole: (level, message) => {
+        this.emit('console', {
+          id: `mac-${++cdpLogSeq}`,
+          timestamp: new Date().toISOString(),
+          level,
+          source: 'macro',
+          message,
+        } satisfies ConsoleLogEntry);
+      },
+      emitStepStatus: (status) => this.emit('automation-step', status),
+      emitChallengePaused: (info) => this.emit('challenge-paused', info),
+      emitChallengeResumed: (info) => this.emit('challenge-resumed', info),
+      emitAutoSessionSaved: (info) => this.emit('auto-session-saved', info),
+    });
   }
 }

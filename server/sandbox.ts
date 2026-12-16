@@ -440,6 +440,7 @@ export function registerSandboxRoutes(app: Express): void {
     <table>
       <tbody>
         <tr><th>User-Agent</th><td class="mono" id="p-ua"></td></tr>
+        <tr><th>Viewport / DPR / Touch</th><td class="mono" id="p-device"></td></tr>
         <tr><th>Platform / Cores / RAM</th><td class="mono" id="p-hw"></td></tr>
         <tr><th>Screen & Timezone</th><td class="mono" id="p-tz"></td></tr>
         <tr><th>WebGL Vendor / Renderer</th><td class="mono" id="p-webgl"></td></tr>
@@ -455,6 +456,7 @@ export function registerSandboxRoutes(app: Express): void {
 </div>
 <script>
   document.getElementById('p-ua').textContent = navigator.userAgent;
+  document.getElementById('p-device').textContent = window.innerWidth + 'x' + window.innerHeight + ' · DPR ' + window.devicePixelRatio + 'x · maxTouchPoints=' + (navigator.maxTouchPoints || 0);
   document.getElementById('p-hw').textContent = navigator.platform + ' · ' + navigator.hardwareConcurrency + ' cores · ' + (navigator.deviceMemory || '?') + ' GB · webdriver=' + navigator.webdriver;
   document.getElementById('p-tz').textContent = screen.width + 'x' + screen.height + ' · ' + Intl.DateTimeFormat().resolvedOptions().timeZone + ' · ' + (navigator.languages || []).join(', ');
 

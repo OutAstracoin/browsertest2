@@ -311,11 +311,13 @@ export function buildPrivacyInitScript(
     const safeRenderer = JSON.stringify(fp.webglRenderer);
     const seed = Number(fp.seed) || 1337;
 
+    const maxTouchPoints = profile.hasTouch ? 5 : 0;
     lines.push(`
   try {
     Object.defineProperty(navigator, 'platform', { get: () => ${safePlatform}, configurable: true });
     Object.defineProperty(navigator, 'hardwareConcurrency', { get: () => ${Math.max(1, Math.floor(fp.hardwareConcurrency))}, configurable: true });
     Object.defineProperty(navigator, 'deviceMemory', { get: () => ${Math.max(1, Math.floor(fp.deviceMemory))}, configurable: true });
+    Object.defineProperty(navigator, 'maxTouchPoints', { get: () => ${maxTouchPoints}, configurable: true });
     Object.defineProperty(navigator, 'languages', { get: () => ${safeLangs}, configurable: true });
     Object.defineProperty(navigator, 'language', { get: () => ${safeLangs}[0] || 'en-US', configurable: true });
     Object.defineProperty(navigator, 'webdriver', { get: () => false, configurable: true });
@@ -571,12 +573,18 @@ export function macroStepsToPlaywrightCode(
     .filter(Boolean)
     .join('\n');
 
+  const dprLine = profile.deviceScaleFactor && profile.deviceScaleFactor !== 1
+    ? `  deviceScaleFactor: ${profile.deviceScaleFactor},\n`
+    : '';
+  const mobileLine = profile.isMobile ? `  isMobile: true,\n` : '';
+  const touchLine = profile.hasTouch ? `  hasTouch: true,\n` : '';
+
   return `import { test, expect } from '@playwright/test';
 
 test.use({
   userAgent: ${JSON.stringify(profile.userAgent)},
   viewport: { width: ${profile.viewportWidth}, height: ${profile.viewportHeight} },
-${headerLines}});
+${dprLine}${mobileLine}${touchLine}${headerLines}});
 
 test('${safeName}', async ({ page }) => {
 ${stepLines || `  await page.goto('${targetUrl}');`}

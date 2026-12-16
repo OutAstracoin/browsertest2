@@ -1,3 +1,9 @@
+import {
+  DEVICE_PRESETS,
+  USER_AGENT_PRESETS,
+  resolveProfileDeviceMetrics,
+  sanitizeCustomDevicePresets,
+} from './devices';
 import { sanitizeProxyHeaderRules } from './proxyHeaders';
 import { ALL_ASSET_CATEGORIES, DEFAULT_MAX_ASSET_SIZE_KB, normalizeScrapeConfig } from './scrapeAssets';
 import { sanitizeCertificatePins } from './tls';
@@ -5,6 +11,7 @@ import type {
   AutomationSuite,
   BrowserProfile,
   ChromiumExtension,
+  DevicePreset,
   LoadTestSuite,
   MockRule,
   OAuthTokenEntry,
@@ -18,43 +25,7 @@ import type {
   WorkspaceSnapshot,
 } from './types';
 
-export const USER_AGENT_PRESETS: Array<{ id: string; label: string; userAgent: string; platform: string }> = [
-  {
-    id: 'chrome-mac',
-    label: 'Chrome 134 · macOS Desktop',
-    userAgent:
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-    platform: 'MacIntel',
-  },
-  {
-    id: 'chrome-win',
-    label: 'Chrome 134 · Windows 11',
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-    platform: 'Win32',
-  },
-  {
-    id: 'firefox-linux',
-    label: 'Firefox 136 · Linux Desktop',
-    userAgent:
-      'Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0',
-    platform: 'Linux x86_64',
-  },
-  {
-    id: 'safari-ios',
-    label: 'Safari 18 · iPhone 16 Pro',
-    userAgent:
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1',
-    platform: 'iPhone',
-  },
-  {
-    id: 'chrome-android',
-    label: 'Chrome 134 · Pixel 9 Android',
-    userAgent:
-      'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36',
-    platform: 'Linux armv8l',
-  },
-];
+export { DEVICE_PRESETS, USER_AGENT_PRESETS };
 
 export const VIEWPORT_PRESETS = [
   { id: 'desktop', label: 'Desktop 1280×800', width: 1280, height: 800 },
@@ -126,9 +97,13 @@ export function createDefaultProfiles(): BrowserProfile[] {
       id: 'profile-default-qa',
       name: 'Default QA Sandbox',
       environment: 'local',
+      devicePresetId: 'macbook-air-13',
       userAgent: USER_AGENT_PRESETS[0].userAgent,
       viewportWidth: 1280,
       viewportHeight: 800,
+      deviceScaleFactor: 2,
+      isMobile: false,
+      hasTouch: false,
       webrtcMode: 'proxy-only-ice',
       fingerprint: {
         enabled: true,
@@ -175,9 +150,13 @@ export function createDefaultProfiles(): BrowserProfile[] {
       id: 'profile-mobile-strict',
       name: 'Mobile Strict Privacy',
       environment: 'privacy',
+      devicePresetId: 'iphone-14-15',
       userAgent: USER_AGENT_PRESETS[3].userAgent,
       viewportWidth: 390,
       viewportHeight: 844,
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
       webrtcMode: 'strict-block',
       fingerprint: {
         enabled: true,
@@ -221,9 +200,13 @@ export function createDefaultProfiles(): BrowserProfile[] {
       id: 'profile-staging-auth',
       name: 'Staging Auth Session',
       environment: 'staging',
+      devicePresetId: 'windows-11-edge-laptop',
       userAgent: USER_AGENT_PRESETS[1].userAgent,
       viewportWidth: 1440,
       viewportHeight: 900,
+      deviceScaleFactor: 1,
+      isMobile: false,
+      hasTouch: false,
       webrtcMode: 'proxy-only-ice',
       fingerprint: {
         enabled: false,
@@ -564,6 +547,10 @@ export function createDefaultProxyHeaderRules(): ProxyHeaderRule[] {
   return [];
 }
 
+export function createDefaultCustomDevicePresets(): DevicePreset[] {
+  return [];
+}
+
 export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
   const profiles = createDefaultProfiles();
   return {
@@ -582,6 +569,7 @@ export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
     oauthTokens: createDefaultOAuthTokens(),
     mockRules: createDefaultMockRules(),
     proxyHeaderRules: createDefaultProxyHeaderRules(),
+    customDevicePresets: createDefaultCustomDevicePresets(),
   };
 }
 
@@ -591,8 +579,14 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
     Array.isArray(ws.profiles) && ws.profiles.length > 0
       ? ws.profiles.map((p) => {
           const baseTls = p.tlsFingerprint || createDefaultTlsFingerprint();
+          const metrics = resolveProfileDeviceMetrics(p);
           return {
             ...p,
+            viewportWidth: metrics.width,
+            viewportHeight: metrics.height,
+            deviceScaleFactor: metrics.deviceScaleFactor,
+            isMobile: metrics.isMobile,
+            hasTouch: metrics.hasTouch,
             throttling: p.throttling || createDefaultThrottling(),
             tlsFingerprint: {
               ...baseTls,
@@ -623,6 +617,7 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
     oauthTokens: Array.isArray(ws.oauthTokens) ? ws.oauthTokens : createDefaultOAuthTokens(),
     mockRules: Array.isArray(ws.mockRules) ? ws.mockRules : createDefaultMockRules(),
     proxyHeaderRules: sanitizeProxyHeaderRules(ws.proxyHeaderRules),
+    customDevicePresets: sanitizeCustomDevicePresets(ws.customDevicePresets),
   };
 }
 
