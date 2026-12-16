@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkbenchTab } from '../components/TopBar';
-import {
-  workbenchApi,
-  type BootstrapStatePayload,
-  type BrowserActionKind,
-} from '../services/workbenchApi';
+import { workbenchApi, type BrowserActionKind } from '../services/workbenchApi';
 import {
   createDefaultCustomDevicePresets,
   createDefaultExtensions,
@@ -25,6 +21,7 @@ import { buildMultiRequestShellScript, buildPostmanCollection } from '../shared/
 import { runSecurityVulnerabilityScan } from '../shared/securityScan';
 import type {
   BrowserProfile,
+  BrowserRuntimeStatus,
   ConsoleLogEntry,
   CookieItem,
   FuzzRunSummary,
@@ -35,18 +32,21 @@ import type {
   NetworkLogEntry,
   ScrapedAssetRecord,
   ScrapedNetworkRecord,
+  ScreencastFrame,
   ScriptCompilationEvent,
   StorageChangeRecord,
   ThrottlingConfig,
   VaultStateSummary,
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
+  WorkbenchStatePayload,
+  WorkspaceBootstrapPayload,
   WorkspaceSnapshot,
 } from '../shared/types';
 import { triggerClientDownload } from '../utils/apiClient';
-import { loadOfflineWorkspace, saveOfflineWorkspace } from '../utils/offlineDb';
+import { clearOfflineWorkspace, loadOfflineWorkspace, saveOfflineWorkspace } from '../utils/offlineDb';
 import { useConsoleTerminal } from './useConsoleTerminal';
-import { useWorkbenchSocket, type BrowserRuntimeStatus, type ScreencastFrame } from './useWorkbenchSocket';
+import { useWorkbenchSocket } from './useWorkbenchSocket';
 
 const INITIAL_VAULT: VaultStateSummary = {
   initialized: true,
@@ -77,6 +77,7 @@ export function useWorkbenchState() {
     isMacroRecording: false,
     isAutomationRunning: false,
     challengePaused: false,
+    activeTabId: '',
     tabs: [],
   });
   const [latestFrame, setLatestFrame] = useState<ScreencastFrame | null>(null);
@@ -133,63 +134,80 @@ export function useWorkbenchState() {
     }, 3200);
   }, []);
 
-  const syncOfflineMirror = useCallback((ws: WorkspaceSnapshot) => {
-    void saveOfflineWorkspace(ws)
-      .then(() => setOfflineSyncTime(new Date().toISOString()))
-      .catch(() => {});
+  // The browser cache does not use the vault passphrase. Never mirror a protected workspace into it.
+  const mirrorEnabled = vault !== INITIAL_VAULT && vault.unlocked && !vault.hasCustomPassphrase;
+  useEffect(() => {
+    if (!vault.hasCustomPassphrase) return;
+    setOfflineSyncTime(null);
+    void clearOfflineWorkspace().catch(() => showToast('Could not clear the offline browser cache.'));
+  }, [vault.hasCustomPassphrase, showToast]);
+
+  useEffect(() => {
+    if (!mirrorEnabled) return;
+    const controller = new AbortController();
+    void saveOfflineWorkspace(workspace, controller.signal)
+      .then((savedAt) => { if (!controller.signal.aborted) setOfflineSyncTime(savedAt); })
+      .catch(() => { if (!controller.signal.aborted) setOfflineSyncTime(null); });
+    return () => controller.abort();
+  }, [mirrorEnabled, workspace]);
+
+  const applyWorkspaceSnapshot = useCallback((raw: WorkspaceSnapshot) => {
+    const norm = normalizeWorkspaceSnapshot(raw);
+    setWorkspace(norm);
+    return norm;
   }, []);
 
-  const applyWorkspaceSnapshot = useCallback(
-    (raw: WorkspaceSnapshot) => {
-      const norm = normalizeWorkspaceSnapshot(raw);
-      setWorkspace(norm);
-      syncOfflineMirror(norm);
-      return norm;
-    },
-    [syncOfflineMirror],
-  );
-
+  const cookieRequest = useRef(0);
   const refreshCookies = useCallback(async () => {
+    const request = ++cookieRequest.current;
     try {
       const res = await workbenchApi.fetchCookies();
-      setCookies(res.cookies);
+      if (request === cookieRequest.current) setCookies(res.cookies);
     } catch {
       // Ignore if Chromium is still booting
     }
   }, []);
 
-  const hydrateBootstrapPayload = useCallback(
-    (data: BootstrapStatePayload, shouldRefreshCookies: boolean) => {
+  const applyStatePayload = useCallback(
+    (data: WorkbenchStatePayload | WorkspaceBootstrapPayload) => {
       setVault(data.vault);
       setProxyPort(data.proxyPort);
       setBrowserStatus(data.browser);
-      if (data.workspace) applyWorkspaceSnapshot(data.workspace);
-      if (data.networkLogs) setNetworkLogs(data.networkLogs);
-      if (data.consoleLogs) setConsoleLogs(data.consoleLogs);
-      if (data.scrapedNetwork) setScrapedNetwork(data.scrapedNetwork);
-      if (data.storageChanges) setStorageChanges(data.storageChanges);
-      if (data.messagingRecords) setMessagingRecords(data.messagingRecords);
-      if (data.scrapedAssets) setScrapedAssets(data.scrapedAssets);
-      if (data.scriptEvents) setScriptEvents(data.scriptEvents);
-      if (data.wsFrames) setWsFrames(data.wsFrames);
-      if (data.wsConnections) setWsConnections(data.wsConnections);
-      if (data.activeLoadTest !== undefined) setActiveLoadTest(data.activeLoadTest);
-      if (data.activeFuzzRun !== undefined) setActiveFuzzRun(data.activeFuzzRun);
-      if (data.pendingIntercepts) setPendingIntercepts(data.pendingIntercepts);
-      if (shouldRefreshCookies) void refreshCookies();
+      setPendingIntercepts(data.pendingIntercepts);
+      if (!data.vault.unlocked) {
+        cookieRequest.current++;
+        setCookies([]);
+        setLatestFrame(null);
+        setWorkspace(createInitialWorkspaceSnapshot());
+      } else if (data.workspace) {
+        applyWorkspaceSnapshot(data.workspace);
+      }
+      if (!('networkLogs' in data)) return;
+      setNetworkLogs(data.networkLogs);
+      setConsoleLogs(data.consoleLogs);
+      setScrapedNetwork(data.scrapedNetwork);
+      setStorageChanges(data.storageChanges);
+      setMessagingRecords(data.messagingRecords);
+      setScrapedAssets(data.scrapedAssets);
+      setScriptEvents(data.scriptEvents);
+      setWsFrames(data.wsFrames);
+      setWsConnections(data.wsConnections);
+      setActiveLoadTest(data.activeLoadTest);
+      setActiveFuzzRun(data.activeFuzzRun);
+      if (data.vault.unlocked) void refreshCookies();
     },
     [applyWorkspaceSnapshot, refreshCookies],
   );
 
+  const fallbackLoad = useRef<AbortController | null>(null);
+  const applyLiveState = (data: WorkbenchStatePayload | WorkspaceBootstrapPayload) => {
+    fallbackLoad.current?.abort();
+    applyStatePayload(data);
+  };
+
   const { sendMouse, sendKey } = useWorkbenchSocket({
-    onInit: (data) => hydrateBootstrapPayload(data, true),
-    onStateSync: (data) => {
-      setVault(data.vault);
-      setProxyPort(data.proxyPort);
-      setBrowserStatus(data.browser);
-      if (data.workspace) applyWorkspaceSnapshot(data.workspace);
-      if (data.pendingIntercepts) setPendingIntercepts(data.pendingIntercepts);
-    },
+    onInit: applyLiveState,
+    onStateSync: applyLiveState,
     onFrame: (frame) => setLatestFrame(frame),
     onNavigated: (url) => {
       setBrowserStatus((prev) => ({ ...prev, currentUrl: url }));
@@ -217,20 +235,32 @@ export function useWorkbenchState() {
     onChallengeResumed: () => setChallengePaused(null),
   });
 
-  // Fallback load from HTTP /api/state or encrypted IndexedDB if server is unreachable
+  // Neither a late HTTP response nor an in-flight IndexedDB read may roll
+  // back live updates after WebSocket initialization.
   useEffect(() => {
-    workbenchApi
-      .fetchState()
-      .then((data) => hydrateBootstrapPayload(data, false))
-      .catch(async () => {
-        const cached = await loadOfflineWorkspace();
-        if (cached) {
-          setWorkspace(normalizeWorkspaceSnapshot(cached.snapshot));
-          setOfflineSyncTime(cached.savedAt);
-          showToast('Loaded workspace from encrypted offline IndexedDB cache.');
-        }
-      });
-  }, [hydrateBootstrapPayload, showToast]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    fallbackLoad.current = controller;
+    async function loadFallback() {
+      const state = await workbenchApi.fetchState(signal).catch(() => null);
+      if (signal.aborted) return;
+      if (state) {
+        applyStatePayload(state);
+        return;
+      }
+      const cached = await loadOfflineWorkspace().catch(() => null);
+      if (signal.aborted) return;
+      if (!cached) {
+        showToast('Unable to load the workspace from the server or offline cache.');
+        return;
+      }
+      setWorkspace(normalizeWorkspaceSnapshot(cached.snapshot));
+      setOfflineSyncTime(cached.savedAt);
+      showToast('Loaded workspace from encrypted offline IndexedDB cache.');
+    }
+    void loadFallback();
+    return () => controller.abort();
+  }, [applyStatePayload, showToast]);
 
   useEffect(() => {
     if (!isVideoRecording) {
@@ -315,14 +345,6 @@ export function useWorkbenchState() {
 
   const handleChangeThrottling = useCallback(
     async (throttling: ThrottlingConfig) => {
-      setWorkspace((prev) => ({
-        ...prev,
-        profiles: prev.profiles.map((p) =>
-          p.id === prev.activeProfileId
-            ? { ...p, throttling, offlineMode: throttling.networkPreset === 'offline' }
-            : p,
-        ),
-      }));
       try {
         const res = await workbenchApi.setThrottling(throttling);
         applyWorkspaceSnapshot(res.workspace);

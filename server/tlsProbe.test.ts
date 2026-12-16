@@ -1,17 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+import { X509Certificate } from 'node:crypto';
 import tls from 'node:tls';
 import { describe, it } from 'node:test';
-import { promisify } from 'node:util';
 import { TLS_FINGERPRINT_PRESETS } from '../src/shared/tls';
 import type { CertificatePinRule, TlsFingerprintConfig } from '../src/shared/types';
 import { computePeerCertFingerprints, createPinnedCheckServerIdentity } from './tlsPinning';
-import { runLiveTlsFingerprintProbe } from './tlsProbe';
-
-const execFileAsync = promisify(execFile);
+import { createProbeCertificate, runLiveTlsFingerprintProbe } from './tlsProbe';
 
 describe('Live OpenSSL TLS Probe & Certificate Pinning Enforcement', () => {
   it('negotiates a selected TLS 1.2 ECDSA cipher suite and reports real SPKI & Cert SHA-256 digests', async () => {
@@ -65,39 +59,14 @@ describe('Live OpenSSL TLS Probe & Certificate Pinning Enforcement', () => {
   });
 
   it('passes real checkServerIdentity verification when peer SPKI SHA-256 matches configured pin', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prismqa-pin-match-'));
     let server: tls.Server | null = null;
     try {
-      const keyPath = path.join(tmpDir, 'key.pem');
-      const certPath = path.join(tmpDir, 'cert.pem');
-      await execFileAsync('openssl', [
-        'req',
-        '-x509',
-        '-newkey',
-        'ec',
-        '-pkeyopt',
-        'ec_paramgen_curve:prime256v1',
-        '-keyout',
-        keyPath,
-        '-out',
-        certPath,
-        '-days',
-        '1',
-        '-nodes',
-        '-subj',
-        '/CN=localhost',
-        '-addext',
-        'subjectAltName=DNS:localhost,IP:127.0.0.1',
-      ]);
-      const key = fs.readFileSync(keyPath, 'utf8');
-      const certPem = fs.readFileSync(certPath, 'utf8');
-
-      // Extract exact SPKI SHA-256 from generated cert via Node X509
-      const certDer = Buffer.from(
-        certPem.replace(/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s+/g, ''),
-        'base64',
-      );
-      const fingerprints = computePeerCertFingerprints({ raw: certDer });
+      const { key, cert: certPem } = await createProbeCertificate();
+      const certificate = new X509Certificate(certPem);
+      assert.equal(certificate.ca, false);
+      assert.equal(certificate.checkHost('localhost'), 'localhost');
+      assert.equal(certificate.checkIP('127.0.0.1'), '127.0.0.1');
+      const fingerprints = computePeerCertFingerprints({ raw: certificate.raw });
       assert.ok(fingerprints);
 
       const matchingPin: CertificatePinRule = {
@@ -146,7 +115,6 @@ describe('Live OpenSSL TLS Probe & Certificate Pinning Enforcement', () => {
       if (server) {
         await new Promise<void>((resolve) => server!.close(() => resolve())).catch(() => undefined);
       }
-      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

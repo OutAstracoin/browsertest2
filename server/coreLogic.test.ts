@@ -99,6 +99,27 @@ test('EncryptedVaultStore persists with strict permissions, supports lock/unlock
   }
 });
 
+test('failed vault writes preserve the last committed settings and passphrase', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'prismqa-vault-write-'));
+  try {
+    const vault = new EncryptedVaultStore(dir);
+    vault.setPassphrase('  original-fixture  ');
+    const previous = vault.getSnapshot();
+    // An occupied temp-file path deterministically fails writes even with elevated filesystem permissions.
+    fs.mkdirSync(path.join(dir, 'vault.enc.json.tmp'));
+    assert.throws(() => vault.updateSnapshot((state) => ({ ...state, activeProfileId: state.profiles[1].id })));
+    assert.throws(() => vault.setPassphrase('replacement-fixture'));
+    assert.throws(() => vault.resetToDefault());
+    assert.equal(vault.getSnapshot(), previous);
+    vault.lock();
+    assert.throws(() => vault.unlock('replacement-fixture'));
+    assert.equal(vault.unlock('  original-fixture  ').unlocked, true);
+    assert.deepEqual(vault.getSnapshot(), normalizeWorkspaceSnapshot(previous!));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('asyncRoute catches rejected promises and sends HTTP 500 JSON error', async () => {
   let statusCode = 0;
   let body: unknown = null;
@@ -118,8 +139,7 @@ test('asyncRoute catches rejected promises and sends HTTP 500 JSON error', async
     throw new Error('Synthetic async failure');
   });
 
-  middleware({} as Request, fakeRes, () => {});
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await middleware({} as Request, fakeRes, assert.fail);
 
   assert.equal(statusCode, 500);
   assert.deepEqual(body, { error: 'Synthetic async failure' });

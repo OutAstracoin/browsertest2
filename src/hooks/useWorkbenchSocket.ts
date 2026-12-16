@@ -10,57 +10,18 @@ import type {
   NetworkLogEntry,
   ScrapedAssetRecord,
   ScrapedNetworkRecord,
+  ScreencastFrame,
   ScriptCompilationEvent,
   StorageChangeRecord,
-  VaultStateSummary,
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
-  WorkspaceSnapshot,
+  WorkbenchStatePayload,
+  WorkspaceBootstrapPayload,
 } from '../shared/types';
 
-export interface BrowserRuntimeStatus {
-  running: boolean;
-  currentUrl: string;
-  profileId: string;
-  isMacroRecording: boolean;
-  isAutomationRunning: boolean;
-  challengePaused: boolean;
-  activeTabId?: string;
-  tabs?: BrowserTabInfo[];
-}
-
-export interface ScreencastFrame {
-  data: string;
-  width: number;
-  height: number;
-}
-
 interface UseWorkbenchSocketOptions {
-  onInit: (data: {
-    vault: VaultStateSummary;
-    proxyPort: number;
-    browser: BrowserRuntimeStatus;
-    workspace: WorkspaceSnapshot | null;
-    networkLogs: NetworkLogEntry[];
-    consoleLogs: ConsoleLogEntry[];
-    scrapedNetwork?: ScrapedNetworkRecord[];
-    storageChanges?: StorageChangeRecord[];
-    messagingRecords?: MessagingRecord[];
-    scriptEvents?: ScriptCompilationEvent[];
-    scrapedAssets?: ScrapedAssetRecord[];
-    wsFrames?: WebSocketFrameEntry[];
-    wsConnections?: WebSocketConnectionInfo[];
-    activeLoadTest?: LoadTestRunSummary | null;
-    activeFuzzRun?: FuzzRunSummary | null;
-    pendingIntercepts?: InterceptedRequest[];
-  }) => void;
-  onStateSync: (data: {
-    vault: VaultStateSummary;
-    proxyPort: number;
-    browser: BrowserRuntimeStatus;
-    workspace: WorkspaceSnapshot | null;
-    pendingIntercepts?: InterceptedRequest[];
-  }) => void;
+  onInit: (data: WorkspaceBootstrapPayload) => void;
+  onStateSync: (data: WorkbenchStatePayload) => void;
   onFrame: (frame: ScreencastFrame) => void;
   onNavigated: (url: string) => void;
   onTabs: (data: { activeTabId: string; tabs: BrowserTabInfo[] }) => void;
@@ -116,10 +77,10 @@ export function useWorkbenchSocket(options: UseWorkbenchSocketOptions) {
           const msg = JSON.parse(evt.data as string) as { type: string; payload: unknown };
           switch (msg.type) {
             case 'init':
-              callbacksRef.current.onInit(msg.payload as Parameters<UseWorkbenchSocketOptions['onInit']>[0]);
+              callbacksRef.current.onInit(msg.payload as WorkspaceBootstrapPayload);
               break;
             case 'state-sync':
-              callbacksRef.current.onStateSync(msg.payload as Parameters<UseWorkbenchSocketOptions['onStateSync']>[0]);
+              callbacksRef.current.onStateSync(msg.payload as WorkbenchStatePayload);
               break;
             case 'frame':
               callbacksRef.current.onFrame(msg.payload as ScreencastFrame);

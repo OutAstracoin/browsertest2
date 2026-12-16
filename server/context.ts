@@ -3,7 +3,6 @@ import type {
   BrowserProfile,
   ChromiumExtension,
   ConsoleLogEntry,
-  InterceptedRequest,
   MockRule,
   NetworkLogEntry,
   OAuthTokenEntry,
@@ -12,9 +11,10 @@ import type {
   RequestInterceptorConfig,
   ScrapeConfig,
   ScriptMonitorConfig,
-  VaultStateSummary,
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
+  WorkbenchStatePayload,
+  WorkspaceBootstrapPayload,
   WorkspaceSnapshot,
 } from '../src/shared/types';
 import type { ChromiumEngine } from './chromium';
@@ -24,15 +24,7 @@ import type { LoadTestRunner } from './loadTester';
 import type { SessionVideoRecorder } from './recorder';
 import type { ScrapeLogger } from './scraper';
 import type { EncryptedVaultStore } from './vault';
-import type { WorkspaceBootstrapPayload, WorkspaceService } from './workspaceService';
-
-export interface StatePayload {
-  vault: VaultStateSummary;
-  proxyPort: number;
-  browser: ReturnType<ChromiumEngine['getStatus']>;
-  workspace: WorkspaceSnapshot | null;
-  pendingIntercepts: InterceptedRequest[];
-}
+import type { WorkspaceService } from './workspaceService';
 
 /**
  * Typed HTTP error allowing route handlers and domain services to surface
@@ -91,8 +83,9 @@ export interface WorkbenchContext {
   getMockRules: () => MockRule[];
   getProxyHeaderRules: () => ProxyHeaderRule[];
   getExtensions: () => ChromiumExtension[];
-  getStatePayload: () => StatePayload;
+  getStatePayload: () => WorkbenchStatePayload;
   getBootstrapPayload: () => WorkspaceBootstrapPayload;
+  disconnectProxyClients: () => void;
   syncAllRuntimePolicies: (snapshot?: WorkspaceSnapshot) => Promise<void>;
   broadcastWs: (message: { type: string; payload: unknown }) => void;
 }
@@ -105,8 +98,10 @@ export function asyncRoute(
   handler: (req: Request, res: Response, next: NextFunction) => Promise<void> | void,
   fallbackErrorStatus = 500,
 ): RequestHandler {
-  return (req, res, next) => {
-    Promise.resolve(handler(req, res, next)).catch((err) => {
+  return async (req, res, next) => {
+    try {
+      await handler(req, res, next);
+    } catch (err) {
       if (res.headersSent) {
         next(err);
         return;
@@ -114,6 +109,6 @@ export function asyncRoute(
       const status = resolveErrorStatus(err, fallbackErrorStatus);
       const message = resolveErrorMessage(err, 'Internal server error');
       res.status(status).json({ error: message });
-    });
+    }
   };
 }

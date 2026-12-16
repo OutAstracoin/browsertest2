@@ -23,7 +23,8 @@ import { createPinnedCheckServerIdentity } from './tlsPinning';
 import {
   formatUpstreamProxyRouteLabel,
   openUpstreamProxyTunnel,
-  probeUpstreamProxyProtocol,
+  upstreamProxyAuthorization,
+  upstreamProxyHost,
 } from './upstreamProxy';
 import type {
   BrowserProfile,
@@ -32,7 +33,6 @@ import type {
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
-  UpstreamProxyConfig,
 } from '../src/shared/types';
 
 let requestCounter = 0;
@@ -74,14 +74,15 @@ export function parseConnectTarget(rawTarget: string): { host: string; port: num
 export class MiddlemanProxyServer extends EventEmitter {
   private server: http.Server | null = null;
   private port = 0;
-  private getProfile: () => BrowserProfile;
+  private readonly clients = new Set<net.Socket>();
+  private getProfile: () => BrowserProfile | null;
   private getPlugins: () => PluginDefinition[];
   private getOAuthTokens: () => OAuthTokenEntry[];
   private getMockRules: () => MockRule[];
   private getProxyHeaderRules: () => ProxyHeaderRule[];
 
   constructor(
-    getProfile: () => BrowserProfile,
+    getProfile: () => BrowserProfile | null,
     getPlugins: () => PluginDefinition[],
     getOAuthTokens: () => OAuthTokenEntry[] = () => [],
     getMockRules: () => MockRule[] = () => [],
@@ -100,6 +101,10 @@ export class MiddlemanProxyServer extends EventEmitter {
 
     this.server = http.createServer((req, res) => {
       this.handleHttpRequest(req, res);
+    });
+    this.server.on('connection', (socket) => {
+      this.clients.add(socket);
+      socket.once('close', () => this.clients.delete(socket));
     });
 
     this.server.on('connect', (req, clientSocket, head) => {
@@ -130,8 +135,14 @@ export class MiddlemanProxyServer extends EventEmitter {
     return this.port;
   }
 
+  public disconnectClients(): void {
+    // CONNECT sockets are detached from HTTP's normal keep-alive tracking.
+    for (const socket of this.clients) socket.destroy();
+  }
+
   public async stop(): Promise<void> {
     if (!this.server) return;
+    this.disconnectClients();
     await new Promise<void>((resolve) => {
       this.server!.close(() => resolve());
     });
@@ -159,9 +170,14 @@ export class MiddlemanProxyServer extends EventEmitter {
     }
 
     const profile = this.getProfile();
+    if (!profile) {
+      clientRes.writeHead(423).end('Vault locked.');
+      return;
+    }
     const plugins = this.getPlugins();
     const baseHeaders = sanitizeHeaders(clientReq.headers);
     delete baseHeaders['proxy-connection'];
+    delete baseHeaders['proxy-authorization'];
 
     // Apply profile custom headers & challenge staging bypass header
     const profileHeaders = buildProfileExtraHeaders(profile);
@@ -211,7 +227,7 @@ export class MiddlemanProxyServer extends EventEmitter {
         route: 'Middleman Blocked',
         durationMs,
         sizeBytes: Buffer.byteLength(body),
-        requestHeaders: redactAuthorizationHeaders(ruleOutcome.headers),
+        requestHeaders: redactAuthorizationHeaders(ruleOutcome.headers, oauthOutcome.matchedToken?.headerName),
         responseHeaders: { 'content-type': 'application/json', 'x-prism-blocked': 'true' },
         responseBodySnippet: body,
         blocked: true,
@@ -241,6 +257,7 @@ export class MiddlemanProxyServer extends EventEmitter {
     });
 
     clientReq.on('end', () => {
+      if (clientRes.destroyed) return;
       if (bodyTooLarge) {
         if (!clientRes.headersSent) {
           clientRes.writeHead(413, { 'Content-Type': 'application/json' });
@@ -286,7 +303,7 @@ export class MiddlemanProxyServer extends EventEmitter {
             route: `Mock Rule · ${matchedMock.name}`,
             durationMs: Date.now() - startMs,
             sizeBytes: bodyBytes,
-            requestHeaders: redactAuthorizationHeaders(ruleOutcome.headers),
+            requestHeaders: redactAuthorizationHeaders(ruleOutcome.headers, oauthOutcome.matchedToken?.headerName),
             responseHeaders: mockHeaders,
             requestBody: reqBodySnippet,
             responseBodySnippet: bodyStr.slice(0, 4000),
@@ -303,13 +320,21 @@ export class MiddlemanProxyServer extends EventEmitter {
       }
 
       const upstream = profile.upstreamProxy;
-      const useUpstream = upstream.enabled && validateUpstreamProxy(upstream).valid;
+      if (!validateUpstreamProxy(upstream).valid) {
+        clientRes.writeHead(502).end('Invalid upstream proxy settings. Check the active profile.');
+        return;
+      }
+      const useUpstream = upstream.enabled;
       const upstreamProtocol = normalizeUpstreamProxyProtocol(upstream.protocol);
       const routeBase = useUpstream
         ? `Middleman -> ${formatUpstreamProxyRouteLabel(upstream)}`
         : 'Middleman Direct';
 
       const forwardHeaders: Record<string, string> = { ...ruleOutcome.headers };
+      // Only this hop's configured proxy may receive its credentials.
+      for (const name of Object.keys(forwardHeaders)) {
+        if (name.toLowerCase() === 'proxy-authorization') delete forwardHeaders[name];
+      }
       const destHostname = parsedUrl.hostname;
       const destPort = parsedUrl.port ? Number(parsedUrl.port) : parsedUrl.protocol === 'https:' ? 443 : 80;
       const destPath = parsedUrl.pathname + parsedUrl.search;
@@ -323,16 +348,14 @@ export class MiddlemanProxyServer extends EventEmitter {
       let requestPath = destPath;
 
       if (useUpstream && !useTunnelForHttp) {
-        targetHostname = upstream.host;
+        targetHostname = upstreamProxyHost(upstream);
         targetPort = upstream.port;
         requestPath = parsedUrl.toString();
-        if (upstream.username) {
-          const token = Buffer.from(`${upstream.username}:${upstream.password || ''}`).toString('base64');
-          forwardHeaders['proxy-authorization'] = `Basic ${token}`;
-        }
+        const auth = upstreamProxyAuthorization(upstream);
+        if (auth) forwardHeaders['proxy-authorization'] = auth;
       }
 
-      const safeLoggedHeaders = redactAuthorizationHeaders(forwardHeaders);
+      const safeLoggedHeaders = redactAuthorizationHeaders(forwardHeaders, oauthOutcome.matchedToken?.headerName);
       const tlsOpts = isHttpsTarget ? buildNodeTlsOptions(profile.tlsFingerprint) : null;
       const activePins = isHttpsTarget ? getActiveCertificatePins(profile.tlsFingerprint) : [];
       const pinTags: string[] = [];
@@ -420,7 +443,7 @@ export class MiddlemanProxyServer extends EventEmitter {
                     ALPNProtocols: tlsOpts?.ALPNProtocols,
                     ...(pinCheckIdentity ? { checkServerIdentity: pinCheckIdentity } : {}),
                   }
-                : {}),
+                : { servername: net.isIP(targetHostname) ? '' : targetHostname }),
             });
           }
         }
@@ -433,6 +456,7 @@ export class MiddlemanProxyServer extends EventEmitter {
         };
 
         const transport = useHttpsTransport ? https : http;
+        // Node creates a fresh agent for agent: false, bypassing the tunnel's createConnection.
         const reqOptions: http.RequestOptions = {
           hostname: targetHostname,
           port: targetPort,
@@ -440,10 +464,7 @@ export class MiddlemanProxyServer extends EventEmitter {
           path: requestPath,
           headers: forwardHeaders,
           ...(tunneledConnSocket
-            ? {
-                agent: false,
-                createConnection: () => tunneledConnSocket!,
-              }
+            ? { createConnection: () => tunneledConnSocket }
             : customHttpsAgent
               ? { agent: customHttpsAgent }
               : {}),
@@ -482,7 +503,7 @@ export class MiddlemanProxyServer extends EventEmitter {
           });
 
           upstreamRes.on('end', () => {
-            if (customHttpsAgent) customHttpsAgent.destroy();
+            cleanupAgent();
             if (!clientRes.writableEnded && !clientRes.destroyed) {
               clientRes.end();
             }
@@ -567,6 +588,10 @@ export class MiddlemanProxyServer extends EventEmitter {
 
     const { host: targetHost, port: targetPort } = parsedTarget;
     const profile = this.getProfile();
+    if (!profile) {
+      clientSocket.end('HTTP/1.1 423 Locked\r\nConnection: close\r\n\r\n');
+      return;
+    }
     const plugins = this.getPlugins();
     const ruleOutcome = applyPluginNetworkRules(`https://${target}`, {}, plugins);
 
@@ -587,7 +612,7 @@ export class MiddlemanProxyServer extends EventEmitter {
         route: 'Middleman Blocked',
         durationMs: Date.now() - startMs,
         sizeBytes: 0,
-        requestHeaders: sanitizeHeaders(req.headers),
+        requestHeaders: redactAuthorizationHeaders(sanitizeHeaders(req.headers)),
         responseHeaders: {},
         blocked: true,
         pluginTags: ruleOutcome.tags,
@@ -596,7 +621,11 @@ export class MiddlemanProxyServer extends EventEmitter {
     }
 
     const upstream = profile.upstreamProxy;
-    const useUpstream = upstream.enabled && validateUpstreamProxy(upstream).valid;
+    if (!validateUpstreamProxy(upstream).valid) {
+      clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    const useUpstream = upstream.enabled;
     const routeLabel = useUpstream
       ? `Middleman -> ${formatUpstreamProxyRouteLabel(upstream)}`
       : 'Middleman Tunnel';
@@ -695,10 +724,4 @@ export class MiddlemanProxyServer extends EventEmitter {
   }
 }
 
-export async function testUpstreamProxyConnectivity(config: UpstreamProxyConfig): Promise<{
-  ok: boolean;
-  latencyMs: number;
-  message: string;
-}> {
-  return probeUpstreamProxyProtocol(config);
-}
+export { probeUpstreamProxyProtocol as testUpstreamProxyConnectivity } from './upstreamProxy';

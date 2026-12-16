@@ -1,12 +1,11 @@
-import type { TlsProbeResult } from '../components/PrivacyPanel';
-import type { BrowserRuntimeStatus } from '../hooks/useWorkbenchSocket';
 import type { CustomDevicePresetInput } from '../shared/devices';
+import type { PROXY_CHECK_CONSENT } from '../shared/rules';
 import type {
   AutomationSuite,
   BrowserProfile,
+  BrowserRuntimeStatus,
   ChromiumExtension,
   ConsoleEvalResult,
-  ConsoleLogEntry,
   CookieItem,
   DevicePreset,
   ExportBundle,
@@ -18,49 +17,26 @@ import type {
   LoadTestRunSummary,
   LoadTestSuite,
   MacroStep,
-  MessagingRecord,
   MockRule,
-  NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
+  ProxyTestResult,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScrapeZipExportOptions,
   ScrapedAssetRecord,
-  ScrapedNetworkRecord,
-  ScriptCompilationEvent,
   ScriptMonitorConfig,
   SessionRecordingMeta,
-  StorageChangeRecord,
   ThrottlingConfig,
   TlsFingerprintConfig,
+  TlsProbeResult,
   UpstreamProxyConfig,
   VaultStateSummary,
-  WebSocketConnectionInfo,
-  WebSocketFrameEntry,
+  WorkspaceBootstrapPayload,
   WorkspaceSnapshot,
 } from '../shared/types';
 import { apiJson, parseAttachmentFilename, triggerClientBlobDownload } from '../utils/apiClient';
-
-export interface BootstrapStatePayload {
-  vault: VaultStateSummary;
-  proxyPort: number;
-  browser: BrowserRuntimeStatus;
-  workspace: WorkspaceSnapshot | null;
-  networkLogs: NetworkLogEntry[];
-  consoleLogs: ConsoleLogEntry[];
-  scrapedNetwork?: ScrapedNetworkRecord[];
-  storageChanges?: StorageChangeRecord[];
-  messagingRecords?: MessagingRecord[];
-  scriptEvents?: ScriptCompilationEvent[];
-  scrapedAssets?: ScrapedAssetRecord[];
-  wsFrames?: WebSocketFrameEntry[];
-  wsConnections?: WebSocketConnectionInfo[];
-  activeLoadTest?: LoadTestRunSummary | null;
-  activeFuzzRun?: FuzzRunSummary | null;
-  pendingIntercepts?: InterceptedRequest[];
-}
 
 export interface ScrapeLogFilePayload {
   fileName: string;
@@ -111,7 +87,7 @@ const deleteJson = <T>(url: string): Promise<T> =>
  * Strongly typed REST client for all PrismQA backend API endpoints.
  */
 export const workbenchApi = {
-  fetchState: () => apiJson<BootstrapStatePayload>('/api/state'),
+  fetchState: (signal?: AbortSignal) => apiJson<WorkspaceBootstrapPayload>('/api/state', { signal }),
 
   // Vault
   unlockVault: (passphrase: string) =>
@@ -138,10 +114,10 @@ export const workbenchApi = {
     deleteJson<{ browser: BrowserRuntimeStatus }>(`/api/tabs/${encodeURIComponent(tabId)}`),
 
   // Profiles & Sessions
-  saveProfile: (profile: BrowserProfile, options?: { reload?: boolean }) =>
+  saveProfile: ({ savedSession: _session, ...settings }: BrowserProfile, options?: { reload?: boolean }) =>
     postJson<{ workspace: WorkspaceSnapshot }>(
       options?.reload ? '/api/profiles?reload=1' : '/api/profiles',
-      profile,
+      settings,
     ),
   activateProfile: (profileId: string) =>
     postJson<{ workspace: WorkspaceSnapshot; browser: BrowserRuntimeStatus }>('/api/profiles/activate', {
@@ -272,8 +248,10 @@ export const workbenchApi = {
   stopFuzzRun: () => postJson<{ run: FuzzRunSummary | null }>('/api/fuzz/stop'),
 
   // Privacy, Proxy Test, Plugins, Recordings, Export/Import
-  testUpstreamProxy: (config: UpstreamProxyConfig) =>
-    postJson<{ ok: boolean; latencyMs: number; message: string }>('/api/proxy/test', config),
+  testUpstreamProxy: (config: UpstreamProxyConfig, consent?: typeof PROXY_CHECK_CONSENT) =>
+    consent
+      ? postJson<ProxyTestResult>('/api/proxy/classify', { config, consent })
+      : postJson<ProxyTestResult>('/api/proxy/test', config),
   probeTls: (config: TlsFingerprintConfig) => postJson<TlsProbeResult>('/api/privacy/tls-probe', config),
   savePlugin: (plugin: PluginDefinition) => postJson<{ workspace: WorkspaceSnapshot }>('/api/plugins', plugin),
   deletePlugin: (id: string) =>

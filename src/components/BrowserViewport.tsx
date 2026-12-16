@@ -15,7 +15,7 @@ import {
   AppWindow,
   Smartphone,
 } from 'lucide-react';
-import { createDefaultThrottling, SANDBOX_TARGETS } from '../shared/defaults';
+import { SANDBOX_TARGETS } from '../shared/defaults';
 import {
   resolveProfileDeviceMetrics,
   rotateDeviceViewport,
@@ -27,17 +27,17 @@ import {
   NETWORK_THROTTLE_PRESETS,
   clampCpuThrottleRate,
   getNetworkThrottleDefinition,
-  normalizeNetworkThrottlePreset,
+  resolveProfileThrottling,
 } from '../shared/throttling';
 import type {
   BrowserProfile,
+  BrowserRuntimeStatus,
   BrowserTabInfo,
-  CpuThrottleRate,
   DevicePreset,
   NetworkThrottlePreset,
+  ScreencastFrame,
   ThrottlingConfig,
 } from '../shared/types';
-import type { BrowserRuntimeStatus, ScreencastFrame } from '../hooks/useWorkbenchSocket';
 import { DeviceEmulationMenu } from './DeviceEmulationMenu';
 import { DeviceUserAgentDrawer } from './DeviceUserAgentDrawer';
 
@@ -160,10 +160,7 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
     () => summarizeUserAgent(profile.userAgent, customDevicePresets),
     [profile.userAgent, customDevicePresets],
   );
-  const currentThrottling: ThrottlingConfig = {
-    cpuRate: clampCpuThrottleRate(profile.throttling?.cpuRate ?? createDefaultThrottling().cpuRate),
-    networkPreset: normalizeNetworkThrottlePreset(profile.throttling?.networkPreset, profile.offlineMode),
-  };
+  const currentThrottling = resolveProfileThrottling(profile);
   const currentNetDef = getNetworkThrottleDefinition(currentThrottling.networkPreset);
   const tabs: BrowserTabInfo[] =
     browserStatus.tabs && browserStatus.tabs.length > 0
@@ -367,7 +364,7 @@ export const BrowserViewport: React.FC<BrowserViewportProps> = ({
             onChange={(e) =>
               onChangeThrottling({
                 ...currentThrottling,
-                cpuRate: clampCpuThrottleRate(Number(e.target.value)) as CpuThrottleRate,
+                cpuRate: clampCpuThrottleRate(e.target.value),
               })
             }
             className={`border px-2.5 py-1.5 font-mono text-[11px] rounded-none shrink-0 ${

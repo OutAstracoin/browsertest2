@@ -12,6 +12,7 @@ import {
 import { resolveProfileDeviceMetrics } from '../shared/devices';
 import type {
   BrowserProfile,
+  BrowserRuntimeStatus,
   ConsoleLogEntry,
   CookieItem,
   NetworkLogEntry,
@@ -19,7 +20,6 @@ import type {
   TerminalMode,
 } from '../shared/types';
 import { triggerClientDownload } from '../utils/apiClient';
-import type { BrowserRuntimeStatus } from './useWorkbenchSocket';
 
 const HISTORY_STORAGE_KEY = 'prismqa_terminal_history_v1';
 const MAX_TERMINAL_ENTRIES = 400;

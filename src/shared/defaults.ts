@@ -6,6 +6,7 @@ import {
 } from './devices';
 import { sanitizeProxyHeaderRules } from './proxyHeaders';
 import { ALL_ASSET_CATEGORIES, DEFAULT_MAX_ASSET_SIZE_KB, normalizeScrapeConfig } from './scrapeAssets';
+import { profileNetworkSettings, resolveProfileThrottling } from './throttling';
 import { sanitizeCertificatePins } from './tls';
 import type {
   AutomationSuite,
@@ -588,7 +589,7 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
             deviceScaleFactor: metrics.deviceScaleFactor,
             isMobile: metrics.isMobile,
             hasTouch: metrics.hasTouch,
-            throttling: p.throttling || createDefaultThrottling(),
+            ...profileNetworkSettings(p, resolveProfileThrottling(p)),
             tlsFingerprint: {
               ...baseTls,
               certificatePins: sanitizeCertificatePins(baseTls.certificatePins),

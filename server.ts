@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { ChromiumEngine } from './server/chromium';
-import { resolveErrorMessage, resolveErrorStatus, type StatePayload, type WorkbenchContext } from './server/context';
+import { resolveErrorMessage, resolveErrorStatus, type WorkbenchContext } from './server/context';
 import { ExtensionStore } from './server/extensions';
 import { ApiFuzzRunner } from './server/fuzzer';
 import { LoadTestRunner } from './server/loadTester';
@@ -29,6 +29,7 @@ import type {
   LoadTestRunSummary,
   MessagingRecord,
   NetworkLogEntry,
+  ScreencastFrame,
   ScrapedNetworkRecord,
   ScriptCompilationEvent,
   StorageChangeRecord,
@@ -57,7 +58,7 @@ export async function startWorkbenchServer(
   options: WorkbenchServerOptions = {},
 ): Promise<WorkbenchServerHandle> {
   const requestedPort = options.port ?? Number(process.env.PORT || 3000);
-  const host = options.host ?? '0.0.0.0';
+  const host = options.host ?? '127.0.0.1';
   const isProduction = options.production ?? process.env.NODE_ENV === 'production';
   const dataDir = path.resolve(
     resolveDataDir({
@@ -94,10 +95,10 @@ export async function startWorkbenchServer(
 
   const scrapeLogger = new ScrapeLogger(path.join(dataDir, 'scrapes'));
   const extensionStore = new ExtensionStore(path.join(dataDir, 'extensions'));
-  extensionStore.syncAll(getExtensions());
+  if (vault.getSnapshot()) extensionStore.syncAll(getExtensions());
 
   const proxyServer = new MiddlemanProxyServer(
-    getActiveProfile,
+    () => vault.getSnapshot() && getActiveProfile(),
     getPlugins,
     getOAuthTokens,
     getMockRules,
@@ -136,6 +137,7 @@ export async function startWorkbenchServer(
 
   function broadcastWs(message: { type: string; payload: unknown }) {
     if (clients.size === 0) return;
+    if (!vault.getSnapshot() && message.type !== 'state-sync') return;
     const serialized = JSON.stringify(message);
     for (const client of clients) {
       if (client.readyState === client.OPEN) {
@@ -144,7 +146,7 @@ export async function startWorkbenchServer(
     }
   }
 
-  const getStatePayload = (): StatePayload => workspaceService.buildStatePayload(proxyPort, chromium);
+  const getStatePayload = () => workspaceService.buildStatePayload(proxyPort, chromium);
 
   const getBootstrapPayload = () =>
     workspaceService.buildBootstrapPayload({
@@ -286,7 +288,7 @@ export async function startWorkbenchServer(
     broadcastWs({ type: 'state-sync', payload: getStatePayload() });
   });
 
-  chromium.on('frame', (frame: { data: string; width: number; height: number }) => {
+  chromium.on('frame', (frame: ScreencastFrame) => {
     recorder.pushFrameBase64(frame.data);
     broadcastWs({ type: 'frame', payload: frame });
   });
@@ -298,13 +300,7 @@ export async function startWorkbenchServer(
   chromium.on('challenge-resumed', (info) => broadcastWs({ type: 'challenge-resumed', payload: info }));
 
   chromium.on('auto-session-saved', ({ profileId, snapshot }) => {
-    if (vault.getSnapshot()) {
-      workspaceService.mutate((base) => ({
-        ...base,
-        profiles: base.profiles.map((p) =>
-          p.id === profileId ? { ...p, savedSession: snapshot, updatedAt: new Date().toISOString() } : p,
-        ),
-      }));
+    if (workspaceService.saveProfileSession(profileId, snapshot)) {
       broadcastWs({ type: 'state-sync', payload: getStatePayload() });
     }
   });
@@ -335,9 +331,10 @@ export async function startWorkbenchServer(
   wss.on('connection', (ws) => {
     clients.add(ws);
     ws.send(JSON.stringify({ type: 'init', payload: getBootstrapPayload() }));
-    void chromium.captureSingleFrameFallback();
+    if (vault.getSnapshot()) void chromium.captureSingleFrameFallback();
 
     ws.on('message', async (raw) => {
+      if (!vault.getSnapshot()) return;
       try {
         const msg = JSON.parse(raw.toString('utf8')) as { type: string; payload?: Record<string, unknown> };
         if (msg.type === 'mouse' && msg.payload) {
@@ -381,6 +378,7 @@ export async function startWorkbenchServer(
     getExtensions,
     getStatePayload,
     getBootstrapPayload,
+    disconnectProxyClients: () => proxyServer.disconnectClients(),
     syncAllRuntimePolicies,
     broadcastWs,
   };
@@ -464,21 +462,23 @@ export async function startWorkbenchServer(
 
   console.log(`PrismQA Workbench listening on http://${host}:${actualPort} (Middleman Proxy :${proxyPort})`);
 
-  // Boot real Chromium engine in background so server/window responds immediately
-  void chromium
-    .launch(getActiveProfile(), getPlugins(), '/sandbox/shop')
-    .then(() => {
-      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
-    })
-    .catch((err) => {
-      pushConsole({
-        id: `boot-err-${Date.now()}`,
-        timestamp: new Date().toISOString(),
-        level: 'error',
-        source: 'browser',
-        message: `Chromium launch warning: ${err instanceof Error ? err.message : String(err)}`,
+  // A locked vault has no active profile. Launch it only after successful unlock.
+  if (vault.getSnapshot()) {
+    void chromium
+      .launch(getActiveProfile(), getPlugins(), '/sandbox/shop')
+      .then(() => {
+        broadcastWs({ type: 'state-sync', payload: getStatePayload() });
+      })
+      .catch((err) => {
+        pushConsole({
+          id: `boot-err-${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          level: 'error',
+          source: 'browser',
+          message: `Chromium launch warning: ${err instanceof Error ? err.message : String(err)}`,
+        });
       });
-    });
+  }
 
   if (options.registerSignalHandlers !== false) {
     const handleSignal = () => {

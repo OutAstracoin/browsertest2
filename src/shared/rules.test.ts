@@ -11,6 +11,7 @@ import {
   formatExternalScrapeLogLine,
   macroStepsToPlaywrightCode,
   normalizeNavigationUrl,
+  parseUpstreamProxyUrl,
   parseAutomationScript,
   sanitizeLogFileName,
   shouldBlockScriptUrl,
@@ -25,6 +26,8 @@ import {
   createDefaultProfiles,
   createDefaultScrapeConfig,
   createDefaultScriptMonitorConfig,
+  createInitialWorkspaceSnapshot,
+  DEVICE_PRESETS,
 } from './defaults';
 import { EncryptedVaultStore, decryptJsonPayload, encryptJsonPayload } from '../../server/vault';
 
@@ -140,6 +143,36 @@ test('validateWorkspaceImport validates plain and encrypted export bundles', () 
 
   const invalidCheck = validateWorkspaceImport({ profiles: [] });
   assert.equal(invalidCheck.valid, false);
+});
+
+test('import keeps persistent headers and custom devices and rejects broken or overlapping profiles', () => {
+  const workspace = createInitialWorkspaceSnapshot();
+  workspace.customDevicePresets = [{ ...DEVICE_PRESETS[0], id: 'custom-fixture', isCustom: true }];
+  const [profile] = workspace.profiles;
+  const header = {
+    id: 'keep-me', name: 'X-Example', value: 'sample', enabled: true, scope: 'all' as const,
+    domainPattern: '', overwrite: true, updatedAt: profile.updatedAt,
+  };
+  const imported = validateWorkspaceImport({ payload: { ...workspace, proxyHeaderRules: [header] } });
+  assert.deepEqual(imported.snapshot?.proxyHeaderRules, [header]);
+  assert.deepEqual(imported.snapshot?.customDevicePresets, workspace.customDevicePresets);
+  for (const invalid of [
+    { ...profile, upstreamProxy: { ...profile.upstreamProxy, enabled: true, port: -1 } },
+    { ...profile, fingerprint: null }, { ...profile, customHeaders: null },
+    { ...profile, id: '' }, { ...profile, id: 42 },
+  ]) {
+    assert.equal(validateWorkspaceImport({ profiles: [invalid] }).valid, false);
+  }
+  for (const [first, second] of [['same', 'same'], ['profile-a', 'PROFILE-A'], ['a.b', 'a_b']]) {
+    assert.equal(validateWorkspaceImport({ profiles: [{ ...profile, id: first }, { ...profile, id: second }] }).valid, false);
+  }
+});
+
+test('proxy URL parsing preserves explicit port 80 even when URL normalizes it away', () => {
+  for (const url of ['proxy.test:80', 'https://proxy.test:80', 'socks5://name:pass@[::1]:80/']) {
+    assert.equal(parseUpstreamProxyUrl(url).config?.port, 80);
+  }
+  assert.equal(parseUpstreamProxyUrl('http://proxy.test/').config?.port, 8080);
 });
 
 test('shouldScrapeUrl enforces master toggle and excluded URL / domain rules', () => {

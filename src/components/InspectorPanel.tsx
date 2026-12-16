@@ -33,17 +33,12 @@ import type {
   WebSocketFrameEntry,
 } from '../shared/types';
 import type { ConsoleTerminalController } from '../hooks/useConsoleTerminal';
-import { ConsoleTerminalPanel } from './ConsoleTerminalPanel';
 import { HttpCompareModal } from './HttpCompareModal';
+import { ConsoleTerminalPanel, GraphQLInspectorPanel, WebSocketInspectorPanel } from './lazyInspectorPanels';
 import { NetworkWaterfallChart } from './NetworkWaterfallChart';
+import { PanelErrorBoundary, PanelLoadingFallback } from './PanelErrorBoundary';
 import { ProxyHeadersPanel } from './ProxyHeadersPanel';
 
-const GraphQLInspectorPanel = lazy(() =>
-  import('./GraphQLInspectorPanel').then((m) => ({ default: m.GraphQLInspectorPanel })),
-);
-const WebSocketInspectorPanel = lazy(() =>
-  import('./WebSocketInspectorPanel').then((m) => ({ default: m.WebSocketInspectorPanel })),
-);
 const RequestInterceptorPanel = lazy(() =>
   import('./RequestInterceptorPanel').then((m) => ({ default: m.RequestInterceptorPanel })),
 );
@@ -982,14 +977,18 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
       {/* SubTab 5: Interactive Console Terminal (Live Chromium JS REPL & Workbench CLI) */}
       {subTab === 'console' && (
-        <ConsoleTerminalPanel
-          compact
-          consoleLogs={consoleLogs}
-          terminal={terminal}
-          currentUrl={currentUrl}
-          browserRunning={browserRunning}
-          onNotify={onNotify}
-        />
+        <PanelErrorBoundary resetKey={subTab}>
+          <Suspense fallback={<PanelLoadingFallback />}>
+            <ConsoleTerminalPanel
+              compact
+              consoleLogs={consoleLogs}
+              terminal={terminal}
+              currentUrl={currentUrl}
+              browserRunning={browserRunning}
+              onNotify={onNotify}
+            />
+          </Suspense>
+        </PanelErrorBoundary>
       )}
 
       <HttpCompareModal

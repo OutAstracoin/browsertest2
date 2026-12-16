@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { createDefaultScrapeConfig } from '../src/shared/defaults';
 import type { CookieItem } from '../src/shared/types';
 import {
@@ -100,7 +101,11 @@ test('captureSessionSnapshotFromCdp and restoreSessionSnapshotToCdp round-trip c
     send: async <T>(method: string, params?: Record<string, unknown>) => {
       cdpCalls.push({ method, params });
       if (method === 'Runtime.evaluate') {
-        return { result: { value: { local: { k1: 'v1' }, session: { s1: 'sv1' } } } } as T;
+        return { result: { value: {
+          url: 'http://127.0.0.1:3000/sandbox/auth',
+          localStorage: { k1: 'v1' },
+          sessionStorage: { s1: 'sv1' },
+        } } } as T;
       }
       if (method === 'Page.addScriptToEvaluateOnNewDocument') {
         return { identifier: 'script-42' } as T;
@@ -110,13 +115,14 @@ test('captureSessionSnapshotFromCdp and restoreSessionSnapshotToCdp round-trip c
   };
 
   const cookies: CookieItem[] = [{ name: 'auth', value: 'tok', domain: '127.0.0.1', path: '/' }];
-  const captured = await captureSessionSnapshotFromCdp(mockCdp, 'http://127.0.0.1:3000/sandbox/auth', cookies);
+  const captured = await captureSessionSnapshotFromCdp(mockCdp, cookies);
+  assert.equal(captured.url, 'http://127.0.0.1:3000/sandbox/auth');
   assert.equal(captured.localStorage.k1, 'v1');
   assert.equal(captured.sessionStorage.s1, 'sv1');
 
   let cleared = false;
   const restoredCookies: CookieItem[] = [];
-  const nextScriptId = await restoreSessionSnapshotToCdp(mockCdp, captured, 'old-script-id', {
+  const script = await restoreSessionSnapshotToCdp(mockCdp, captured, 'old-script-id', {
     clearAllCookies: async () => {
       cleared = true;
     },
@@ -127,7 +133,30 @@ test('captureSessionSnapshotFromCdp and restoreSessionSnapshotToCdp round-trip c
 
   assert.equal(cleared, true);
   assert.equal(restoredCookies.length, 1);
-  assert.equal(nextScriptId, 'script-42');
+  assert.deepEqual(script, { identifier: 'script-42', origin: 'http://127.0.0.1:3000' });
   assert.ok(cdpCalls.some((c) => c.method === 'Page.removeScriptToEvaluateOnNewDocument'));
-  assert.ok(cdpCalls.some((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument'));
+  const source = cdpCalls.find((c) => c.method === 'Page.addScriptToEvaluateOnNewDocument')?.params?.source;
+  assert.ok(typeof source === 'string');
+  function runRestore(origin: string, isTopLevel: boolean) {
+    const writes: string[] = [];
+    const storage = { setItem: (key: string, value: string) => writes.push(`${key}=${value}`) };
+    const window: { top?: object } = {};
+    window.top = isTopLevel ? window : {};
+    runInNewContext(String(source), { window, location: { origin }, localStorage: storage, sessionStorage: storage });
+    return writes;
+  }
+  assert.deepEqual(runRestore(script.origin, true), ['k1=v1', 's1=sv1']);
+  assert.deepEqual(runRestore(script.origin, false), []);
+  assert.deepEqual(runRestore('http://127.0.0.1:3001', true), []);
+  assert.deepEqual(runRestore('https://127.0.0.1:3000', true), []);
+});
+
+test('session operations fail before persisting unreadable storage or clearing cookies for an invalid origin', async () => {
+  const cdp: CdpCommandClient = { send: async <T>() => ({} as T) };
+  await assert.rejects(captureSessionSnapshotFromCdp(cdp, []), /Cannot capture storage/);
+  const invalid = { savedAt: '', url: 'about:blank', cookies: [], localStorage: {}, sessionStorage: {} };
+  await assert.rejects(restoreSessionSnapshotToCdp(cdp, invalid, null, {
+    clearAllCookies: async () => assert.fail('Unexpected cookie clear'),
+    setCookie: async () => assert.fail('Unexpected cookie write'),
+  }), /HTTP or HTTPS/);
 });

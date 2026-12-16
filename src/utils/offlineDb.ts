@@ -24,14 +24,31 @@ async function getBrowserCryptoKey(): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-export async function saveOfflineWorkspace(snapshot: WorkspaceSnapshot): Promise<void> {
-  if (typeof indexedDB === 'undefined' || !crypto?.subtle) return;
+export async function clearOfflineWorkspace(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(RECORD_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export async function saveOfflineWorkspace(snapshot: WorkspaceSnapshot, signal: AbortSignal): Promise<string | null> {
+  if (typeof indexedDB === 'undefined' || !crypto?.subtle || signal.aborted) return null;
   const db = await openDb();
   try {
     const key = await getBrowserCryptoKey();
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const encoded = new TextEncoder().encode(JSON.stringify(snapshot));
     const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
+    // A newer snapshot or a passphrase change may have arrived during encryption.
+    if (signal.aborted) return null;
 
     const record = {
       iv: Array.from(iv),
@@ -43,8 +60,9 @@ export async function saveOfflineWorkspace(snapshot: WorkspaceSnapshot): Promise
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(record, RECORD_KEY);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
+    return record.savedAt;
   } finally {
     db.close();
   }

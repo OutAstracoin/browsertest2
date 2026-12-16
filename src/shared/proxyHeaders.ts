@@ -11,6 +11,7 @@ export const FORBIDDEN_PROXY_HEADER_NAMES = new Set([
   'connection',
   'keep-alive',
   'proxy-connection',
+  'proxy-authorization',
   'te',
   'trailer',
   'upgrade',
@@ -72,39 +73,30 @@ export function parseDomainPatterns(raw: string): string[] {
     .filter(Boolean);
 }
 
+export function injectedHeaderError(rawName: unknown, value: unknown): string | undefined {
+  const name = typeof rawName === 'string' ? rawName.trim() : '';
+  if (!name) return 'Header name is required.';
+  if (!HEADER_NAME_REGEX.test(name)) {
+    return 'Header name must use valid HTTP token characters without spaces or colons.';
+  }
+  if (FORBIDDEN_PROXY_HEADER_NAMES.has(name.toLowerCase())) {
+    return `Header "${name}" is reserved for the HTTP transport and cannot be injected.`;
+  }
+  if (typeof value !== 'string' || /[^\t\x20-\x7e\x80-\xff]/.test(value)) {
+    return 'Header value must be text without newlines, control characters or unsupported HTTP characters.';
+  }
+  return undefined;
+}
+
 export function validateProxyHeaderRule(input: {
   name?: string;
   value?: string;
   scope?: ProxyHeaderScope;
   domainPattern?: string;
 }): { valid: boolean; error?: string; normalizedDomainPattern: string } {
-  const name = (input.name || '').trim();
-  if (!name) {
-    return { valid: false, error: 'Header name is required.', normalizedDomainPattern: '' };
-  }
-  if (!HEADER_NAME_REGEX.test(name)) {
-    return {
-      valid: false,
-      error: 'Header name must use valid HTTP token characters (letters, digits, hyphen, underscore — no spaces or colons).',
-      normalizedDomainPattern: '',
-    };
-  }
-  if (FORBIDDEN_PROXY_HEADER_NAMES.has(name.toLowerCase())) {
-    return {
-      valid: false,
-      error: `Header "${name}" is a restricted hop-by-hop/framing header and cannot be injected.`,
-      normalizedDomainPattern: '',
-    };
-  }
-
-  const value = typeof input.value === 'string' ? input.value : '';
-  if (/[\r\n\0]/.test(value)) {
-    return {
-      valid: false,
-      error: 'Header value cannot contain newline (CR/LF) or null characters.',
-      normalizedDomainPattern: '',
-    };
-  }
+  const value = input.value ?? '';
+  const error = injectedHeaderError(input.name, value);
+  if (error) return { valid: false, error, normalizedDomainPattern: '' };
   if (value.length > 4096) {
     return {
       valid: false,
@@ -118,7 +110,7 @@ export function validateProxyHeaderRule(input: {
     return { valid: true, normalizedDomainPattern: '' };
   }
 
-  const tokens = parseDomainPatterns(input.domainPattern || '');
+  const tokens = parseDomainPatterns(typeof input.domainPattern === 'string' ? input.domainPattern : '');
   if (tokens.length === 0) {
     return {
       valid: false,

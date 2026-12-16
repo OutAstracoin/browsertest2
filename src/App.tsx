@@ -8,6 +8,7 @@ import { VaultLockScreen } from './components/VaultLockScreen';
 import { WorkbenchPanelRouter } from './components/WorkbenchPanelRouter';
 import { useWorkbenchState } from './hooks/useWorkbenchState';
 import { workbenchApi } from './services/workbenchApi';
+import { toggleOfflineThrottling } from './shared/throttling';
 import type { InterceptorResolution, ProxyHeaderRule, RequestInterceptorConfig } from './shared/types';
 
 export default function App() {
@@ -88,18 +89,7 @@ export default function App() {
           vault={wb.vault}
           darkMode={wb.darkMode}
           onToggleDarkMode={() => wb.setDarkMode((d) => !d)}
-          onToggleOfflineMode={() =>
-            void wb
-              .handleSaveProfile({ ...wb.activeProfile, offlineMode: !wb.activeProfile.offlineMode })
-              .then(() =>
-                wb.showToast(
-                  !wb.activeProfile.offlineMode
-                    ? 'Offline Mode enabled in Chromium & IndexedDB cache.'
-                    : 'Online Mode restored.',
-                ),
-              )
-              .catch((err) => wb.showToast(err instanceof Error ? err.message : 'Failed to toggle offline mode'))
-          }
+          onToggleOfflineMode={() => void wb.handleChangeThrottling(toggleOfflineThrottling(wb.activeProfile))}
           networkCount={wb.networkLogs.length}
           consoleCount={wb.consoleLogs.length + wb.terminal.entries.filter((e) => e.kind === 'input').length}
           mockRulesCount={wb.mockRules.filter((r) => r.enabled).length}

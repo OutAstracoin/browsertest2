@@ -1,8 +1,7 @@
 import React from 'react';
 import { ArrowLeft, Square, Video } from 'lucide-react';
-import type { BrowserRuntimeStatus, ScreencastFrame } from '../hooks/useWorkbenchSocket';
 import type { CustomDevicePresetInput } from '../shared/devices';
-import type { BrowserProfile, DevicePreset, ThrottlingConfig } from '../shared/types';
+import type { BrowserProfile, BrowserRuntimeStatus, DevicePreset, ScreencastFrame, ThrottlingConfig } from '../shared/types';
 import { BrowserViewport } from './BrowserViewport';
 
 interface PopoutViewportShellProps {

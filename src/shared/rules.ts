@@ -1,3 +1,6 @@
+import { sanitizeUserAgent } from './devices';
+import { oauthHeaderError } from './oauth';
+import { injectedHeaderError } from './proxyHeaders';
 import type {
   BrowserProfile,
   ChromiumExtension,
@@ -99,7 +102,9 @@ export function parseUpstreamProxyUrl(raw: string): {
     const parsed = new URL(normalizedForUrl);
     const host = parsed.hostname;
     const defaultPort = protocol === 'https' ? 8443 : protocol === 'http' ? 8080 : 1080;
-    const port = parsed.port ? Number(parsed.port) : defaultPort;
+    // URL drops :80 because the temporary parsing scheme is HTTP.
+    const authority = normalizedForUrl.slice('http://'.length).split(/[/?#]/, 1)[0];
+    const port = parsed.port ? Number(parsed.port) : /:0*80$/.test(authority) ? 80 : defaultPort;
     const username = parsed.username ? decodeURIComponent(parsed.username) : '';
     const password = parsed.password ? decodeURIComponent(parsed.password) : '';
 
@@ -130,7 +135,16 @@ export function parseUpstreamProxyUrl(raw: string): {
   }
 }
 
+// A one-run acknowledgement, separate from saved proxy settings. Change it if the data sharing changes.
+export const PROXY_CHECK_CONSENT = 'httpbin.org:direct-https+proxy-http-https;proxycheck.io:direct-exit-ip-v1';
+
 export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boolean; error?: string } {
+  if (!config || typeof config.enabled !== 'boolean' ||
+      (config.protocol != null && typeof config.protocol !== 'string') ||
+      (config.username != null && typeof config.username !== 'string') ||
+      (config.password != null && typeof config.password !== 'string')) {
+    return { valid: false, error: 'Invalid upstream proxy configuration.' };
+  }
   const rawProto = String(config.protocol || 'http').trim().toLowerCase();
   if (
     rawProto !== 'http' &&
@@ -146,7 +160,7 @@ export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boo
   if (!config.enabled) {
     return { valid: true };
   }
-  const host = (config.host || '').trim().toLowerCase();
+  const host = typeof config.host === 'string' ? config.host.trim().toLowerCase() : '';
   if (!host) {
     return { valid: false, error: 'Upstream proxy host is required when enabled.' };
   }
@@ -161,7 +175,7 @@ export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boo
   if (!/^[a-z0-9.-]+$/.test(host) && !/^\[[0-9a-f:]+\]$/.test(host)) {
     return { valid: false, error: 'Invalid proxy hostname.' };
   }
-  const port = Number(config.port);
+  const port = typeof config.port === 'string' || typeof config.port === 'number' ? Number(config.port) : NaN;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return { valid: false, error: 'Upstream proxy port must be between 1 and 65535.' };
   }
@@ -207,8 +221,9 @@ export function applyPluginNetworkRules(
       }
       if (rule.action === 'block') {
         blocked = true;
-      } else if (rule.action === 'add-header' && rule.headerName) {
-        headers[rule.headerName] = rule.headerValue ?? '';
+      } else if (rule.action === 'add-header' && rule.headerName &&
+          !injectedHeaderError(rule.headerName, rule.headerValue ?? '')) {
+        headers[rule.headerName.trim()] = rule.headerValue ?? '';
       } else if (rule.action === 'remove-header' && rule.headerName) {
         const targetLower = rule.headerName.toLowerCase();
         for (const key of Object.keys(headers)) {
@@ -226,14 +241,15 @@ export function applyPluginNetworkRules(
 export function buildProfileExtraHeaders(profile: BrowserProfile): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const h of profile.customHeaders) {
-    if (h.enabled && h.name.trim()) {
+    if (h.enabled && !injectedHeaderError(h.name, h.value)) {
       headers[h.name.trim()] = h.value;
     }
   }
   if (
     profile.challengeConfig.stagingBypassEnabled &&
     profile.challengeConfig.stagingBypassHeader.trim() &&
-    profile.challengeConfig.stagingBypassToken.trim()
+    profile.challengeConfig.stagingBypassToken.trim() &&
+    !injectedHeaderError(profile.challengeConfig.stagingBypassHeader, profile.challengeConfig.stagingBypassToken)
   ) {
     headers[profile.challengeConfig.stagingBypassHeader.trim()] =
       profile.challengeConfig.stagingBypassToken.trim();
@@ -592,6 +608,42 @@ ${stepLines || `  await page.goto('${targetUrl}');`}
 `;
 }
 
+export function profileDirectoryName(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+// Keep directory comparisons portable across case-sensitive and Windows filesystems.
+export function profileDirectoryKey(id: string): string {
+  return profileDirectoryName(id).toLowerCase();
+}
+
+export function profileSettingsError(profile: BrowserProfile): string | undefined {
+  if (typeof profile?.id !== 'string' || !profile.id.trim() ||
+      typeof profile.name !== 'string' || !profile.name.trim()) return 'Profile id and name are required.';
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(profile.id)) return 'Reserved profile directory name.';
+  const userAgent = sanitizeUserAgent(profile.userAgent);
+  if (!userAgent.valid) return userAgent.error;
+  const proxy = validateUpstreamProxy(profile.upstreamProxy);
+  if (!proxy.valid) return proxy.error;
+  if (!Array.isArray(profile.fingerprint?.languages) ||
+      !profile.fingerprint.languages.every((language) => typeof language === 'string') ||
+      !Array.isArray(profile.customHeaders) || typeof profile.challengeConfig?.stagingBypassEnabled !== 'boolean') {
+    return 'Invalid fingerprint, custom headers or challenge settings.';
+  }
+  const headers: Array<{ name: string; value: string; enabled: boolean }> = [...profile.customHeaders];
+  const challenge = profile.challengeConfig;
+  if (challenge.stagingBypassEnabled) {
+    headers.push({ name: challenge.stagingBypassHeader, value: challenge.stagingBypassToken, enabled: true });
+  }
+  for (const header of headers) {
+    if (typeof header?.name !== 'string' || typeof header.value !== 'string') return 'Invalid profile header.';
+    if (!header.enabled) continue;
+    const error = injectedHeaderError(header.name, header.value);
+    if (error) return error;
+  }
+  return undefined;
+}
+
 export function validateWorkspaceImport(raw: unknown): {
   valid: boolean;
   snapshot?: WorkspaceSnapshot;
@@ -604,7 +656,10 @@ export function validateWorkspaceImport(raw: unknown): {
   const obj = raw as Record<string, unknown>;
 
   // Encrypted ExportBundle
-  if (obj.encrypted === true && obj.ciphertext && typeof obj.ciphertext === 'object') {
+  if (obj.encrypted === true) {
+    if (!obj.ciphertext || typeof obj.ciphertext !== 'object') {
+      return { valid: false, error: 'Encrypted bundle is missing its ciphertext.' };
+    }
     const ct = obj.ciphertext as Record<string, unknown>;
     if (
       typeof ct.salt === 'string' &&
@@ -628,10 +683,13 @@ export function validateWorkspaceImport(raw: unknown): {
   if (!Array.isArray(candidate.profiles) || candidate.profiles.length === 0) {
     return { valid: false, error: 'Configuration must include at least one browser profile.' };
   }
-  for (const p of candidate.profiles) {
-    if (!p || typeof p !== 'object' || typeof (p as BrowserProfile).id !== 'string' || typeof (p as BrowserProfile).name !== 'string') {
-      return { valid: false, error: 'Invalid profile entry in imported configuration.' };
-    }
+  const directories = new Set<string>();
+  for (const profile of candidate.profiles as BrowserProfile[]) {
+    const error = profileSettingsError(profile);
+    if (error) return { valid: false, error };
+    const key = profileDirectoryKey(profile.id);
+    if (directories.has(key)) return { valid: false, error: 'Two profiles would share the same Chromium directory.' };
+    directories.add(key);
   }
 
   const snapshot: WorkspaceSnapshot = {
@@ -652,8 +710,14 @@ export function validateWorkspaceImport(raw: unknown): {
     ...(candidate.interceptorConfig ? { interceptorConfig: candidate.interceptorConfig as WorkspaceSnapshot['interceptorConfig'] } : {}),
     ...(Array.isArray(candidate.oauthTokens) ? { oauthTokens: candidate.oauthTokens as WorkspaceSnapshot['oauthTokens'] } : {}),
     ...(Array.isArray(candidate.mockRules) ? { mockRules: candidate.mockRules as WorkspaceSnapshot['mockRules'] } : {}),
+    ...(Array.isArray(candidate.proxyHeaderRules) ? { proxyHeaderRules: candidate.proxyHeaderRules as WorkspaceSnapshot['proxyHeaderRules'] } : {}),
+    ...(Array.isArray(candidate.customDevicePresets) ? { customDevicePresets: candidate.customDevicePresets as WorkspaceSnapshot['customDevicePresets'] } : {}),
   };
 
+  for (const token of snapshot.oauthTokens ?? []) {
+    const error = oauthHeaderError(token);
+    if (error) return { valid: false, error };
+  }
   return { valid: true, snapshot };
 }
 

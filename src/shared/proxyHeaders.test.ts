@@ -14,6 +14,8 @@ test('validateProxyHeaderRule rejects CRLF injection, invalid header names, and 
   assert.equal(validateProxyHeaderRule({ name: 'X-QA-Trace', value: 'run-42', scope: 'all' }).valid, true);
 
   assert.equal(validateProxyHeaderRule({ name: 'Host', value: 'evil.test', scope: 'all' }).valid, false);
+  assert.equal(validateProxyHeaderRule({ name: 'Proxy-Authorization', value: 'Basic fixture', scope: 'all' }).valid, false);
+  assert.equal(validateProxyHeaderRule({ name: 'X-Example', value: 'bad\u0007value', scope: 'all' }).valid, false);
   assert.equal(validateProxyHeaderRule({ name: 'Content-Length', value: '0', scope: 'all' }).valid, false);
   assert.equal(validateProxyHeaderRule({ name: 'Transfer-Encoding', value: 'chunked', scope: 'all' }).valid, false);
   assert.equal(validateProxyHeaderRule({ name: 'X Bad Name', value: '1', scope: 'all' }).valid, false);

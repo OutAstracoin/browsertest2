@@ -91,4 +91,18 @@ describe('OAuth token vault helpers', () => {
     assert.equal(redacted.Accept, 'application/json');
     assert.equal(isOAuthTokenExpired({ ...tokens[0], accessToken: makeSampleJwt(pastExp) }), true);
   });
+
+  it('keeps one case-insensitive custom OAuth header and masks the final value in traffic logs', () => {
+    const token = { ...tokens[0], headerName: 'X-Session', urlPattern: '*' };
+    const { headers } = injectOAuthTokenHeader('https://example.test/', {
+      'x-session': 'stale', 'X-Session': 'other',
+    }, [token]);
+    assert.deepEqual(Object.keys(headers), ['x-session']);
+    assert.equal(headers['x-session'], 'Bearer ' + token.accessToken);
+    assert.equal(redactAuthorizationHeaders(headers, token.headerName)['x-session'], '[REDACTED]');
+    for (const headerName of ['Proxy-Authorization', 'Content-Length', 'Bad Header']) {
+      const result = injectOAuthTokenHeader('https://example.test/', {}, [{ ...token, headerName }]);
+      assert.deepEqual(result.headers, {});
+    }
+  });
 });

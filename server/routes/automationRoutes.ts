@@ -306,10 +306,10 @@ export function registerAutomationRoutes(app: Express, ctx: WorkbenchContext): v
         if (!passphrase) {
           throw new HttpError(400, 'Passphrase is required to decrypt this bundle.');
         }
-        importedSnapshot = decryptJsonPayload<WorkspaceSnapshot>(
-          check.encryptedBundle.ciphertext,
-          passphrase,
-        );
+        const decrypted = decryptJsonPayload<unknown>(check.encryptedBundle.ciphertext, passphrase.trim());
+        const decoded = validateWorkspaceImport(decrypted);
+        if (!decoded.snapshot) throw new HttpError(400, decoded.error || 'Invalid encrypted workspace payload.');
+        importedSnapshot = decoded.snapshot;
       }
 
       if (!importedSnapshot) {
@@ -318,6 +318,7 @@ export function registerAutomationRoutes(app: Express, ctx: WorkbenchContext): v
 
       const normalizedImport = normalizeWorkspaceSnapshot(importedSnapshot);
       const nextWorkspace = workspaceService.mutate(() => normalizedImport);
+      ctx.disconnectProxyClients();
       await syncAllRuntimePolicies(nextWorkspace);
       await chromium.launch(getActiveProfile(), nextWorkspace.plugins, '/sandbox/shop');
       broadcastWs({ type: 'state-sync', payload: getStatePayload() });

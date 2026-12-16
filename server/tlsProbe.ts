@@ -23,41 +23,47 @@ export type { TlsProbeResult };
 
 const execFileAsync = promisify(execFile);
 
+/** An ephemeral localhost leaf certificate, trusted only by the loopback probe. */
+export async function createProbeCertificate(): Promise<{ key: string; cert: string }> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prismqa-tls-'));
+  try {
+    const configPath = path.join(tmpDir, 'request.cnf');
+    const keyPath = path.join(tmpDir, 'key.pem');
+    const certPath = path.join(tmpDir, 'cert.pem');
+    // Avoid inheriting machine-specific CA extensions from openssl.cnf.
+    fs.writeFileSync(configPath, `[req]
+prompt = no
+distinguished_name = subject
+x509_extensions = server
+[subject]
+CN = localhost
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost,IP:127.0.0.1
+`);
+    await execFileAsync('openssl', [
+      'req', '-config', configPath, '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+      '-keyout', keyPath, '-out', certPath, '-days', '1', '-nodes',
+    ], { timeout: 10000, windowsHide: true });
+    return { key: fs.readFileSync(keyPath, 'utf8'), cert: fs.readFileSync(certPath, 'utf8') };
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): Promise<TlsProbeResult> {
   const summary = computeTlsFingerprintSummary(config);
   const clientOpts = buildNodeTlsOptions(config);
   const activePins = getActiveCertificatePins(config);
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'prismqa-tls-'));
 
   let server: tls.Server | null = null;
   let lastPinEvaluation: CertificatePinEvaluation | null = null;
   let lastPeerInfo: PeerCertificateFingerprints | null = null;
 
   try {
-    const keyPath = path.join(tmpDir, 'key.pem');
-    const certPath = path.join(tmpDir, 'cert.pem');
-    await execFileAsync('openssl', [
-      'req',
-      '-x509',
-      '-newkey',
-      'ec',
-      '-pkeyopt',
-      'ec_paramgen_curve:prime256v1',
-      '-keyout',
-      keyPath,
-      '-out',
-      certPath,
-      '-days',
-      '1',
-      '-nodes',
-      '-subj',
-      '/CN=localhost',
-      '-addext',
-      'subjectAltName=DNS:localhost,IP:127.0.0.1',
-    ]);
-
-    const key = fs.readFileSync(keyPath, 'utf8');
-    const cert = fs.readFileSync(certPath, 'utf8');
+    const { key, cert } = await createProbeCertificate();
 
     server = tls.createServer({
       key,
@@ -177,7 +183,6 @@ export async function runLiveTlsFingerprintProbe(config: TlsFingerprintConfig): 
     if (server) {
       await new Promise<void>((resolve) => server!.close(() => resolve())).catch(() => undefined);
     }
-    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 

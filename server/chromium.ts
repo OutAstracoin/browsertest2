@@ -10,6 +10,7 @@ import {
   type CdpRemoteObjectLike,
 } from '../src/shared/consoleTerminal';
 import { resolveProfileDeviceMetrics } from '../src/shared/devices';
+import { isAllowedInternalOrigin } from '../src/shared/electronConfig';
 import {
   clampMockDelayMs,
   clampMockStatusCode,
@@ -17,7 +18,7 @@ import {
   matchMockRule,
   normalizeMockResponseHeaders,
 } from '../src/shared/mockRules';
-import { injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
+import { findMatchingOAuthToken, injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
 import { applyProxyHeaderRules } from '../src/shared/proxyHeaders';
 import {
   buildExtensionInitScripts,
@@ -25,12 +26,14 @@ import {
   buildProfileExtraHeaders,
   buildRuntimeTelemetryScript,
   normalizeNavigationUrl,
+  profileDirectoryName,
   shouldBlockScriptUrl,
 } from '../src/shared/rules';
 import { resolveMaxAssetSizeBytes } from '../src/shared/scrapeAssets';
-import { clampCpuThrottleRate, resolveCdpNetworkConditions } from '../src/shared/throttling';
+import { clampCpuThrottleRate, profileNetworkSettings, resolveCdpNetworkConditions } from '../src/shared/throttling';
 import type {
   BrowserProfile,
+  BrowserRuntimeStatus,
   BrowserTabInfo,
   ChromiumExtension,
   ConsoleEvalResult,
@@ -69,6 +72,7 @@ import {
   collectStorageSnapshotFromCdp,
   restoreSessionSnapshotToCdp,
   type PageAssetCollectionResult,
+  type SessionRestoreScript,
   type StorageSnapshotResult,
 } from './chromiumCollector';
 import { RequestInterceptorManager, type ResolveInterceptResult } from './interceptorManager';
@@ -87,7 +91,7 @@ interface TabSession {
   privacyInitScriptId: string | null;
   telemetryScriptId: string | null;
   extensionScriptId: string | null;
-  sessionRestoreScriptId: string | null;
+  sessionRestoreScript: SessionRestoreScript | null;
   wsUrls: Map<string, { url: string; createdAt: string; frameCount: number }>;
   cdpPendingRequests: Map<string, { url: string; method: string; startMs: number; headers: Record<string, string>; type: string; postData?: string }>;
   cdpAssetCandidates: Map<string, { url: string; pageUrl: string; mimeType: string; cdpResourceType: string; status: number }>;
@@ -115,6 +119,7 @@ export class ChromiumEngine extends EventEmitter {
   private readonly automationRunner = new ChromiumAutomationRunner();
   private lastFrameBase64: string | null = null;
   private lastCookieMap = new Map<string, string>();
+  private restoringSession = false;
   private launchQueue: Promise<void> = Promise.resolve();
 
   constructor(options: {
@@ -190,16 +195,7 @@ export class ChromiumEngine extends EventEmitter {
     }));
   }
 
-  public getStatus(): {
-    running: boolean;
-    currentUrl: string;
-    profileId: string;
-    isMacroRecording: boolean;
-    isAutomationRunning: boolean;
-    challengePaused: boolean;
-    activeTabId: string;
-    tabs: BrowserTabInfo[];
-  } {
+  public getStatus(): BrowserRuntimeStatus {
     const active = this.getActiveTab();
     return {
       running: Boolean(this.proc && active),
@@ -225,7 +221,7 @@ export class ChromiumEngine extends EventEmitter {
     this.activeProfile = profile;
     this.activePlugins = plugins;
 
-    const safeId = profile.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeId = profileDirectoryName(profile.id);
     const userDataDir = path.resolve(this.profilesRootDir, safeId);
     if (!userDataDir.startsWith(this.profilesRootDir + path.sep)) {
       throw new Error('Invalid profile directory path');
@@ -330,7 +326,7 @@ export class ChromiumEngine extends EventEmitter {
     this.tabs = [tab];
     this.activeTabId = tab.id;
 
-    if (profile.savedSession) {
+    if (profile.savedSession && /^https?:\/\//i.test(profile.savedSession.url)) {
       await this.restoreSessionSnapshot(profile.savedSession);
     }
 
@@ -363,7 +359,7 @@ export class ChromiumEngine extends EventEmitter {
       privacyInitScriptId: null,
       telemetryScriptId: null,
       extensionScriptId: null,
-      sessionRestoreScriptId: null,
+      sessionRestoreScript: null,
       wsUrls: new Map(),
       cdpPendingRequests: new Map(),
       cdpAssetCandidates: new Map(),
@@ -497,6 +493,8 @@ export class ChromiumEngine extends EventEmitter {
     this.tabs = [];
     this.activeTabId = '';
     this.debugPort = 0;
+    this.lastCookieMap.clear();
+    this.lastFrameBase64 = null;
 
     if (this.proc) {
       const p = this.proc;
@@ -556,6 +554,19 @@ export class ChromiumEngine extends EventEmitter {
       }
     });
 
+    cdp.on('Page.domContentEventFired', () => {
+      // The first matching document consumed the restore. Later reloads must
+      // keep the site's changes instead of replaying the old snapshot.
+      const script = tab.sessionRestoreScript;
+      if (script && isAllowedInternalOrigin(tab.url, script.origin)) {
+        tab.sessionRestoreScript = null;
+        void cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.identifier })
+          .catch(() => {
+            if (!tab.sessionRestoreScript) tab.sessionRestoreScript = script;
+          });
+      }
+    });
+
     cdp.on('Page.loadEventFired', async () => {
       await this.syncRecordingFlag(tab);
       try {
@@ -570,17 +581,17 @@ export class ChromiumEngine extends EventEmitter {
       } catch {
         // Ignore
       }
-      if (tab.id === this.activeTabId) {
-        await this.captureSingleFrameFallback();
-        await this.detectCookieMutations(tab.url);
-        if (this.activeProfile.autoSaveSession && tab.url.startsWith('http')) {
-          try {
-            const snapshot = await this.captureSessionSnapshot();
-            this.emit('auto-session-saved', { profileId: this.activeProfile.id, snapshot });
-          } catch {
-            // Non-fatal
-          }
-        }
+      if (tab !== this.getActiveTab()) return;
+      await this.captureSingleFrameFallback();
+      if (tab !== this.getActiveTab()) return;
+      await this.detectCookieMutations(tab);
+      if (tab !== this.getActiveTab() || !this.activeProfile.autoSaveSession || !tab.url.startsWith('http')) return;
+      const profileId = this.activeProfile.id;
+      try {
+        const snapshot = await this.captureSessionSnapshot();
+        this.emit('auto-session-saved', { profileId, snapshot });
+      } catch {
+        // A tab may have closed or navigated before its storage was readable.
       }
     });
 
@@ -752,7 +763,7 @@ export class ChromiumEngine extends EventEmitter {
               : 'Middleman Tunnel (Decrypted via CDP)',
           durationMs: Date.now() - pending.startMs,
           sizeBytes: resp.encodedDataLength || 0,
-          requestHeaders: redactAuthorizationHeaders(pending.headers),
+          requestHeaders: redactAuthorizationHeaders(pending.headers, findMatchingOAuthToken(pending.url, this.oauthTokens)?.headerName),
           responseHeaders: resp.headers || {},
           requestBody: pending.postData,
           ...(mockOverride ? { responseBodySnippet: mockOverride.bodySnippet, pluginTags: [`Mock:${mockOverride.ruleName}`] } : {}),
@@ -1005,7 +1016,7 @@ export class ChromiumEngine extends EventEmitter {
               route: `Mock Rule · ${matchedMock.name}`,
               durationMs: Date.now() - mockStart,
               sizeBytes: Buffer.byteLength(bodyStr, 'utf8'),
-              requestHeaders: redactAuthorizationHeaders(effectiveHeaders),
+              requestHeaders: redactAuthorizationHeaders(effectiveHeaders, oauthOutcome.matchedToken?.headerName),
               responseHeaders: headersMap,
               requestBody: typeof req?.postData === 'string' ? req.postData.slice(0, 2000) : undefined,
               responseBodySnippet: bodyStr.slice(0, 4000),
@@ -1057,10 +1068,12 @@ export class ChromiumEngine extends EventEmitter {
     });
   }
 
-  private async detectCookieMutations(currentUrl: string): Promise<void> {
+  private async detectCookieMutations(tab: TabSession): Promise<void> {
     if (!this.scrapeConfig.enabled || !this.scrapeConfig.captureStorageChanges) return;
     try {
       const cookies = await this.getCookies();
+      if (tab !== this.getActiveTab()) return;
+      const currentUrl = tab.url;
       const nextMap = new Map<string, string>();
       for (const c of cookies) {
         const k = `${c.domain}|${c.path}|${c.name}`;
@@ -1124,7 +1137,7 @@ export class ChromiumEngine extends EventEmitter {
         format: 'jpeg',
         quality: 78,
       });
-      if (res?.data) {
+      if (res?.data && active === this.getActiveTab()) {
         this.lastFrameBase64 = res.data;
         this.emit('frame', {
           data: res.data,
@@ -1270,11 +1283,7 @@ export class ChromiumEngine extends EventEmitter {
   }
 
   public async setThrottling(throttling: ThrottlingConfig): Promise<void> {
-    this.activeProfile = {
-      ...this.activeProfile,
-      throttling,
-      offlineMode: throttling.networkPreset === 'offline',
-    };
+    this.activeProfile = { ...this.activeProfile, ...profileNetworkSettings(this.activeProfile, throttling) };
     const netConditions = resolveCdpNetworkConditions(throttling, this.activeProfile.offlineMode);
     const cpuRate = clampCpuThrottleRate(throttling.cpuRate);
     for (const tab of this.tabs) {
@@ -1288,6 +1297,11 @@ export class ChromiumEngine extends EventEmitter {
   }
 
   public async applyProfileSettings(profile: BrowserProfile, plugins: PluginDefinition[]): Promise<void> {
+    // A different profile requires a different Chromium user-data directory.
+    if (profile.id !== this.activeProfile.id) {
+      await this.launch(profile, plugins);
+      return;
+    }
     this.activeProfile = profile;
     this.activePlugins = plugins;
     for (const tab of this.tabs) {
@@ -1460,6 +1474,10 @@ export class ChromiumEngine extends EventEmitter {
     const active = this.getActiveTab();
     if (!active) return;
     const baseUrl = active.url.startsWith('http') ? active.url : this.localOrigin;
+    await this.setCookieOnTab(active, cookie, baseUrl);
+  }
+
+  private async setCookieOnTab(active: TabSession, cookie: CookieItem, baseUrl: string): Promise<void> {
     const targetDomain = cookie.domain || new URL(baseUrl).hostname;
     await active.cdp.send('Network.setCookie', {
       name: cookie.name,
@@ -1469,6 +1487,9 @@ export class ChromiumEngine extends EventEmitter {
       httpOnly: Boolean(cookie.httpOnly),
       secure: Boolean(cookie.secure),
       sameSite: cookie.sameSite || 'Lax',
+      // Chromium reports -1 for session cookies. Persistent cookies must
+      // retain their original expiry when a snapshot is restored.
+      ...(typeof cookie.expires === 'number' && cookie.expires >= 0 ? { expires: cookie.expires } : {}),
       url: baseUrl,
     });
   }
@@ -1487,22 +1508,38 @@ export class ChromiumEngine extends EventEmitter {
 
   public async captureSessionSnapshot(): Promise<SavedSessionState> {
     const active = this.getActiveTab();
+    if (!active) throw new Error('No active tab available for session capture.');
+    if (this.restoringSession) throw new Error('Wait for the current session restore to finish.');
     const cookies = await this.getCookies();
-    return captureSessionSnapshotFromCdp(active?.cdp || null, active?.url || 'about:blank', cookies);
+    const snapshot = await captureSessionSnapshotFromCdp(active.cdp, cookies);
+    if (active !== this.getActiveTab() || this.restoringSession) {
+      throw new Error('The active session changed during capture.');
+    }
+    return snapshot;
   }
 
-  public async restoreSessionSnapshot(snapshot: SavedSessionState): Promise<void> {
+  public async restoreSessionSnapshot(snapshot: SavedSessionState, options: { navigate?: boolean } = {}): Promise<void> {
     const active = this.getActiveTab();
-    if (!active) return;
-    active.sessionRestoreScriptId = await restoreSessionSnapshotToCdp(
-      active.cdp,
-      snapshot,
-      active.sessionRestoreScriptId,
-      {
-        clearAllCookies: () => this.clearAllCookies(),
-        setCookie: (cookie) => this.setCookie(cookie),
-      },
-    );
+    if (!active) throw new Error('No active tab available for session restore.');
+    if (this.restoringSession) throw new Error('A session restore is already in progress.');
+    const target = normalizeNavigationUrl(snapshot.url, this.localOrigin);
+    if (!target.valid) throw new Error(target.error || 'Invalid saved session URL.');
+    this.restoringSession = true;
+    try {
+      active.sessionRestoreScript = await restoreSessionSnapshotToCdp(
+        active.cdp,
+        snapshot,
+        active.sessionRestoreScript?.identifier ?? null,
+        {
+          clearAllCookies: () => active.cdp.send<void>('Network.clearBrowserCookies'),
+          setCookie: (cookie) => this.setCookieOnTab(active, cookie, snapshot.url),
+        },
+      );
+      if (active !== this.getActiveTab()) throw new Error('The active tab changed during restore.');
+      if (options.navigate) await this.navigate(snapshot.url);
+    } finally {
+      this.restoringSession = false;
+    }
   }
 
   public resumeChallenge(): void {

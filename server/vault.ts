@@ -123,8 +123,8 @@ export class EncryptedVaultStore {
       throw new Error('Vault is locked. Unlock the vault before modifying data.');
     }
     const next = normalizeWorkspaceSnapshot(mutator(structuredClone(this.cachedSnapshot)));
-    this.cachedSnapshot = next;
     this.persist(next);
+    this.cachedSnapshot = next;
     return next;
   }
 
@@ -136,9 +136,9 @@ export class EncryptedVaultStore {
     if (!this.cachedSnapshot) {
       throw new Error('Unlock the vault first before changing the passphrase.');
     }
+    this.persist(this.cachedSnapshot, trimmed, true);
     this.activePassphrase = trimmed;
     this.hasCustomPassphrase = true;
-    this.persist(this.cachedSnapshot);
     return this.getSummary();
   }
 
@@ -156,11 +156,11 @@ export class EncryptedVaultStore {
       throw new Error('Vault file does not exist.');
     }
     const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as EncryptedEnvelope;
-    const candidate = this.hasCustomPassphrase ? passphrase : DEFAULT_WORKSPACE_SECRET;
+    const candidate = this.hasCustomPassphrase ? passphrase.trim() : DEFAULT_WORKSPACE_SECRET;
     try {
       const decrypted = decryptJsonPayload<WorkspaceSnapshot>(raw, candidate);
-      this.activePassphrase = candidate;
       this.cachedSnapshot = normalizeWorkspaceSnapshot(decrypted);
+      this.activePassphrase = candidate;
       return this.getSummary();
     } catch {
       throw new Error('Invalid vault passphrase.');
@@ -169,10 +169,10 @@ export class EncryptedVaultStore {
 
   public resetToDefault(): VaultStateSummary {
     const initial = createInitialWorkspaceSnapshot();
+    this.persist(initial, DEFAULT_WORKSPACE_SECRET, false);
     this.activePassphrase = DEFAULT_WORKSPACE_SECRET;
     this.hasCustomPassphrase = false;
     this.cachedSnapshot = initial;
-    this.persist(initial);
     return this.getSummary();
   }
 
@@ -197,14 +197,17 @@ export class EncryptedVaultStore {
     };
   }
 
-  private persist(snapshot: WorkspaceSnapshot): void {
-    const keySecret = this.activePassphrase || DEFAULT_WORKSPACE_SECRET;
+  private persist(
+    snapshot: WorkspaceSnapshot,
+    keySecret = this.activePassphrase || DEFAULT_WORKSPACE_SECRET,
+    hasCustomPassphrase = this.hasCustomPassphrase,
+  ): void {
     const encrypted = encryptJsonPayload(snapshot, keySecret);
     const updatedAt = new Date().toISOString();
     const envelope: EncryptedEnvelope = {
       algorithm: 'aes-256-gcm',
       kdf: 'scrypt',
-      hasCustomPassphrase: this.hasCustomPassphrase,
+      hasCustomPassphrase,
       ...encrypted,
       updatedAt,
     };

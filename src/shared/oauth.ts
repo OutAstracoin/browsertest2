@@ -1,3 +1,4 @@
+import { injectedHeaderError } from './proxyHeaders';
 import type { OAuthTokenEntry } from './types';
 
 export interface JwtPreviewResult {
@@ -102,9 +103,17 @@ export function matchesOAuthUrlPattern(rawUrl: string, pattern: string): boolean
   return lowerUrl.includes(cleanPat);
 }
 
+export function oauthHeaderError(token: OAuthTokenEntry): string | undefined {
+  if (typeof token?.accessToken !== 'string' || typeof token.headerName !== 'string' ||
+      typeof token.tokenType !== 'string' || typeof token.urlPattern !== 'string') {
+    return 'Invalid OAuth header configuration.';
+  }
+  return injectedHeaderError(token.headerName.trim() || 'Authorization', `${token.tokenType} ${token.accessToken}`);
+}
+
 export function findMatchingOAuthToken(url: string, tokens: OAuthTokenEntry[]): OAuthTokenEntry | null {
   for (const token of tokens) {
-    if (!token.enabled || !token.accessToken.trim()) continue;
+    if (!token?.enabled || oauthHeaderError(token) || !token.accessToken.trim()) continue;
     if (matchesOAuthUrlPattern(url, token.urlPattern)) {
       return token;
     }
@@ -112,8 +121,9 @@ export function findMatchingOAuthToken(url: string, tokens: OAuthTokenEntry[]): 
   return null;
 }
 
-export function redactAuthorizationHeaders(headers: Record<string, string>): Record<string, string> {
+export function redactAuthorizationHeaders(headers: Record<string, string>, tokenHeader?: string): Record<string, string> {
   const out: Record<string, string> = {};
+  const customHeader = tokenHeader?.trim().toLowerCase();
   for (const [k, v] of Object.entries(headers || {})) {
     const lower = k.toLowerCase();
     if (lower === 'authorization' || lower === 'proxy-authorization') {
@@ -130,6 +140,8 @@ export function redactAuthorizationHeaders(headers: Record<string, string>): Rec
           out[k] = `[REDACTED ${maskOAuthToken(str)}]`;
         }
       }
+    } else if (lower === customHeader) {
+      out[k] = '[REDACTED]';
     } else {
       out[k] = String(v);
     }
@@ -156,25 +168,16 @@ export function injectOAuthTokenHeader(
     const scheme = (matchedToken.tokenType || 'Bearer').trim();
     const fullHeaderValue = scheme ? `${scheme} ${matchedToken.accessToken.trim()}` : matchedToken.accessToken.trim();
 
-    if (!existingKey || !String(headers[existingKey] || '').trim()) {
-      headers[existingKey || targetHeader] = fullHeaderValue;
-    } else {
-      // Explicit vault match replaces stale credentials if matched token is enabled
-      headers[existingKey] = fullHeaderValue;
+    // Replace stale credentials, including differently cased copies of the same header.
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === targetLower) delete headers[key];
     }
-  }
-
-  const loggedHeaders = redactAuthorizationHeaders(headers);
-  if (matchedToken) {
-    const targetHeader = (matchedToken.headerName || 'Authorization').trim() || 'Authorization';
-    const scheme = (matchedToken.tokenType || 'Bearer').trim() || 'Token';
-    const existingKey = Object.keys(loggedHeaders).find((k) => k.toLowerCase() === targetHeader.toLowerCase()) || targetHeader;
-    loggedHeaders[existingKey] = `[REDACTED ${scheme} ${maskOAuthToken(matchedToken.accessToken)}]`;
+    headers[existingKey || targetHeader] = fullHeaderValue;
   }
 
   return {
     headers,
-    loggedHeaders,
+    loggedHeaders: redactAuthorizationHeaders(headers, matchedToken?.headerName),
     matchedToken,
   };
 }

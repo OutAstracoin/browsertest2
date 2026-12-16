@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { normalizeInterceptorConfig } from '../../src/shared/interceptor';
 import { clampMockDelayMs, clampMockStatusCode, validateMockRulePattern } from '../../src/shared/mockRules';
+import { oauthHeaderError } from '../../src/shared/oauth';
 import { validateProxyHeaderRule } from '../../src/shared/proxyHeaders';
 import type {
   InterceptorResolution,
@@ -12,6 +13,7 @@ import type {
 } from '../../src/shared/types';
 import { asyncRoute, HttpError, type WorkbenchContext } from '../context';
 import { testUpstreamProxyConnectivity } from '../proxy';
+import { checkProxyDiagnostics } from '../proxyDiagnostics';
 import { upsertItemById } from '../workspaceService';
 
 const VALID_MOCK_METHODS = new Set(['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
@@ -84,6 +86,8 @@ export function registerProxyPolicyRoutes(app: Express, ctx: WorkbenchContext): 
         createdAt: body.createdAt || now,
         updatedAt: now,
       };
+      const error = oauthHeaderError(entry);
+      if (error) throw new HttpError(400, error);
       const nextWorkspace = workspaceService.mutate((base) => ({
         ...base,
         oauthTokens: upsertItemById(base.oauthTokens, entry, 'prepend'),
@@ -247,6 +251,17 @@ export function registerProxyPolicyRoutes(app: Express, ctx: WorkbenchContext): 
       await chromium.updateRuntimePolicies({ proxyHeaderRules: nextWorkspace.proxyHeaderRules });
       broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace });
+    }, 400),
+  );
+
+  // External classification always needs a separate, explicit acknowledgement.
+  app.post(
+    '/api/proxy/classify',
+    asyncRoute(async (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      if (!req.is('application/json')) throw new HttpError(415, 'Proxy diagnostics require a JSON request.');
+      const result = await checkProxyDiagnostics(req.body?.config, req.body?.consent);
+      res.json(result);
     }, 400),
   );
 

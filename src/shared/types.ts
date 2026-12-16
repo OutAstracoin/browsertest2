@@ -107,6 +107,29 @@ export interface UpstreamProxyConfig {
   password?: string;
 }
 
+export type ProxyNetworkType = 'residential' | 'hosting' | 'wireless' | 'business' | 'unknown';
+export type ProxyAnonymity = 'transparent' | 'anonymous' | 'elite' | 'unknown';
+
+export interface ProxyDiagnostics {
+  exitIp: string;
+  networkType: ProxyNetworkType;
+  provider?: string;
+  asn?: string;
+  country?: string;
+  detections: string[];
+  anonymity: ProxyAnonymity;
+  evidence: string;
+  httpObserved: boolean;
+  warnings: string[];
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  latencyMs: number;
+  message: string;
+  diagnostics?: ProxyDiagnostics;
+}
+
 export interface ChallengeConfig {
   autoPauseOnDetection: boolean;
   stagingBypassEnabled: boolean;
@@ -567,6 +590,47 @@ export interface BrowserTabInfo {
   url: string;
   title: string;
   active: boolean;
+}
+
+export interface BrowserRuntimeStatus {
+  running: boolean;
+  currentUrl: string;
+  profileId: string;
+  isMacroRecording: boolean;
+  isAutomationRunning: boolean;
+  challengePaused: boolean;
+  activeTabId: string;
+  tabs: BrowserTabInfo[];
+}
+
+export interface ScreencastFrame {
+  data: string;
+  width: number;
+  height: number;
+}
+
+/** Sent on workspace changes without replacing the live event buffers. */
+export interface WorkbenchStatePayload {
+  vault: VaultStateSummary;
+  proxyPort: number;
+  browser: BrowserRuntimeStatus;
+  workspace: WorkspaceSnapshot | null;
+  pendingIntercepts: InterceptedRequest[];
+}
+
+/** Full initial state shared by GET /api/state and WebSocket init. */
+export interface WorkspaceBootstrapPayload extends WorkbenchStatePayload {
+  networkLogs: NetworkLogEntry[];
+  consoleLogs: ConsoleLogEntry[];
+  scrapedNetwork: ScrapedNetworkRecord[];
+  storageChanges: StorageChangeRecord[];
+  messagingRecords: MessagingRecord[];
+  scriptEvents: ScriptCompilationEvent[];
+  scrapedAssets: ScrapedAssetRecord[];
+  wsFrames: WebSocketFrameEntry[];
+  wsConnections: WebSocketConnectionInfo[];
+  activeLoadTest: LoadTestRunSummary | null;
+  activeFuzzRun: FuzzRunSummary | null;
 }
 
 export interface ChromiumExtension {

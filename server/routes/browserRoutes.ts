@@ -1,13 +1,13 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Express } from 'express';
 import {
   MAX_CUSTOM_DEVICE_PRESETS,
   resolveProfileDeviceMetrics,
-  sanitizeUserAgent,
   validateAndNormalizeCustomDevicePreset,
   type CustomDevicePresetInput,
 } from '../../src/shared/devices';
-import { validateUpstreamProxy } from '../../src/shared/rules';
-import { clampCpuThrottleRate, normalizeNetworkThrottlePreset } from '../../src/shared/throttling';
+import { profileSettingsError } from '../../src/shared/rules';
+import { clampCpuThrottleRate, normalizeNetworkThrottlePreset, profileNetworkSettings } from '../../src/shared/throttling';
 import type { BrowserProfile, CookieItem, ThrottlingConfig } from '../../src/shared/types';
 import { asyncRoute, HttpError, type WorkbenchContext } from '../context';
 import { upsertItemById } from '../workspaceService';
@@ -28,7 +28,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
 
   // State & Vault Routes
   app.get('/api/state', (_req, res) => {
-    res.json(getBootstrapPayload());
+    res.set('Cache-Control', 'no-store').json(getBootstrapPayload());
   });
 
   app.post(
@@ -40,37 +40,68 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
     }, 400),
   );
 
+  function lockWorkspace() {
+    const summary = vault.lock();
+    ctx.disconnectProxyClients();
+    chromium.stopAutomation();
+    broadcastWs({ type: 'state-sync', payload: getBootstrapPayload() });
+    return summary;
+  }
+
   app.post(
     '/api/vault/lock',
     asyncRoute((_req, res) => {
-      const summary = vault.lock();
-      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
-      res.json({ vault: summary, workspace: null });
+      res.json({ vault: lockWorkspace(), workspace: null });
     }, 400),
   );
+
+  async function activateVaultWorkspace() {
+    const snapshot = getActiveSnapshot();
+    await syncAllRuntimePolicies(snapshot);
+    if (chromium.getStatus().running) await chromium.applyProfileSettings(getActiveProfile(), snapshot.plugins);
+    else await chromium.launch(getActiveProfile(), snapshot.plugins);
+    const current = getBootstrapPayload();
+    broadcastWs({ type: 'state-sync', payload: current });
+    return current;
+  }
 
   app.post(
     '/api/vault/unlock',
     asyncRoute(async (req, res) => {
-      const summary = vault.unlock(String(req.body?.passphrase || ''));
-      const snap = getActiveSnapshot();
-      await syncAllRuntimePolicies(snap);
-      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
-      res.json({ vault: summary, workspace: snap });
-    }, 401),
+      try {
+        vault.unlock(String(req.body?.passphrase || ''));
+      } catch {
+        throw new HttpError(401, 'Invalid vault passphrase.');
+      }
+      try {
+        const { vault: summary, workspace } = await activateVaultWorkspace();
+        res.json({ vault: summary, workspace });
+      } catch (error) {
+        if (vault.getSummary().hasCustomPassphrase) lockWorkspace();
+        throw error;
+      }
+    }, 500),
   );
 
   app.post(
     '/api/vault/reset',
     asyncRoute(async (_req, res) => {
-      const summary = vault.resetToDefault();
-      const snap = getActiveSnapshot();
-      await syncAllRuntimePolicies(snap);
-      await chromium.applyProfileSettings(getActiveProfile(), snap.plugins);
-      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
-      res.json({ vault: summary, workspace: snap });
+      vault.resetToDefault();
+      ctx.disconnectProxyClients();
+      const { vault: summary, workspace } = await activateVaultWorkspace();
+      res.json({ vault: summary, workspace });
     }, 500),
   );
+
+  // Sandbox pages and the vault endpoints above remain available on locked startup.
+  app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!vault.getSnapshot()) {
+      res.status(423).json({ error: 'Unlock the vault before accessing the workbench.' });
+      return;
+    }
+    next();
+  });
 
   // Browser Control & Multi-Tab Routes
   app.post(
@@ -92,6 +123,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
         await chromium.launch(getActiveProfile(), getPlugins(), chromium.getStatus().currentUrl || '/sandbox/shop');
       else if (action === 'resume-challenge') chromium.resumeChallenge();
       else if (action === 'stop-automation') chromium.stopAutomation();
+      else throw new HttpError(400, 'Unknown browser action.');
       res.json({ browser: chromium.getStatus() });
     }, 500),
   );
@@ -115,12 +147,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
         ...base,
         profiles: base.profiles.map((p) =>
           p.id === base.activeProfileId
-            ? {
-                ...p,
-                throttling,
-                offlineMode: throttling.networkPreset === 'offline',
-                updatedAt: new Date().toISOString(),
-              }
+            ? { ...p, ...profileNetworkSettings(p, throttling), updatedAt: new Date().toISOString() }
             : p,
         ),
       }));
@@ -205,6 +232,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
         return { ...base, activeProfileId: profileId };
       });
       const active = nextWorkspace.profiles.find((p) => p.id === profileId)!;
+      ctx.disconnectProxyClients();
       await chromium.launch(active, nextWorkspace.plugins, chromium.getStatus().currentUrl || '/sandbox/shop');
       broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace, browser: chromium.getStatus() });
@@ -215,22 +243,13 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
     '/api/profiles',
     asyncRoute(async (req, res) => {
       const incoming = req.body as BrowserProfile;
-      if (!incoming?.id || !incoming?.name) {
-        throw new HttpError(400, 'Profile id and name are required');
-      }
-      const uaCheck = sanitizeUserAgent(incoming.userAgent);
-      if (!uaCheck.valid) {
-        throw new HttpError(400, uaCheck.error || 'Invalid User-Agent string');
-      }
-      const upstreamCheck = validateUpstreamProxy(incoming.upstreamProxy);
-      if (!upstreamCheck.valid) {
-        throw new HttpError(400, upstreamCheck.error || 'Invalid upstream proxy configuration');
-      }
+      const error = profileSettingsError(incoming);
+      if (error) throw new HttpError(400, error);
 
       const metrics = resolveProfileDeviceMetrics(incoming);
       const updated: BrowserProfile = {
         ...incoming,
-        userAgent: uaCheck.value,
+        userAgent: incoming.userAgent.trim(),
         viewportWidth: metrics.width,
         viewportHeight: metrics.height,
         deviceScaleFactor: metrics.deviceScaleFactor,
@@ -238,13 +257,15 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
         hasTouch: metrics.hasTouch,
         updatedAt: new Date().toISOString(),
       };
-      const nextWorkspace = workspaceService.mutate((base) => ({
-        ...base,
-        profiles: upsertItemById(base.profiles, updated, 'append'),
-      }));
+      const previous = getActiveProfile().upstreamProxy;
+      const nextWorkspace = workspaceService.saveProfileSettings(updated);
 
       if (nextWorkspace.activeProfileId === updated.id) {
-        await chromium.applyProfileSettings(updated, nextWorkspace.plugins);
+        // Existing CONNECT tunnels keep their original upstream until the client reconnects.
+        if ((previous?.enabled || updated.upstreamProxy.enabled) && !isDeepStrictEqual(previous, updated.upstreamProxy)) {
+          ctx.disconnectProxyClients();
+        }
+        await chromium.applyProfileSettings(getActiveProfile(), nextWorkspace.plugins);
         if (req.query.reload === '1' || req.query.reload === 'true') {
           await chromium.reload();
         }
@@ -273,6 +294,7 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
         };
       });
       if (wasActive) {
+        ctx.disconnectProxyClients();
         const fallback =
           nextWorkspace.profiles.find((p) => p.id === nextWorkspace.activeProfileId) || nextWorkspace.profiles[0];
         if (fallback) {
@@ -284,16 +306,26 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
     }, 400),
   );
 
+  function requireSessionProfile(id: string) {
+    const workspace = vault.getSnapshot();
+    if (!workspace) throw new HttpError(423, 'Unlock the vault before accessing a session.');
+    const profile = workspace.profiles.find((item) => item.id === id);
+    if (!profile) throw new HttpError(404, 'Profile not found.');
+    const browser = chromium.getStatus();
+    if (!browser.running || workspace.activeProfileId !== id || browser.profileId !== id) {
+      throw new HttpError(409, 'Activate this profile and wait for Chromium to start before accessing its session.');
+    }
+    return profile;
+  }
+
   app.post(
     '/api/profiles/:id/save-session',
     asyncRoute(async (req, res) => {
+      const profile = requireSessionProfile(req.params.id);
       const snapshot = await chromium.captureSessionSnapshot();
-      const nextWorkspace = workspaceService.mutate((base) => ({
-        ...base,
-        profiles: base.profiles.map((p) =>
-          p.id === req.params.id ? { ...p, savedSession: snapshot, updatedAt: new Date().toISOString() } : p,
-        ),
-      }));
+      const nextWorkspace = workspaceService.saveProfileSession(profile.id, snapshot);
+      if (!nextWorkspace) throw new HttpError(409, 'The active workspace changed during capture.');
+      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace, savedSession: snapshot });
     }, 500),
   );
@@ -301,14 +333,11 @@ export function registerBrowserRoutes(app: Express, ctx: WorkbenchContext): void
   app.post(
     '/api/profiles/:id/restore-session',
     asyncRoute(async (req, res) => {
-      const profile = getActiveSnapshot().profiles.find((p) => p.id === req.params.id);
-      if (!profile?.savedSession) {
+      const profile = requireSessionProfile(req.params.id);
+      if (!profile.savedSession) {
         throw new HttpError(404, 'No saved session found for this profile.');
       }
-      await chromium.restoreSessionSnapshot(profile.savedSession);
-      if (profile.savedSession.url && profile.savedSession.url.startsWith('http')) {
-        await chromium.navigate(profile.savedSession.url);
-      }
+      await chromium.restoreSessionSnapshot(profile.savedSession, { navigate: true });
       res.json({ ok: true });
     }, 500),
   );

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
+import { createDefaultProfiles } from '../src/shared/defaults';
 import { parseUpstreamProxyUrl, validateUpstreamProxy } from '../src/shared/rules';
+import { MiddlemanProxyServer } from './proxy';
 import {
   encodeIpv6ToBuffer,
   openUpstreamProxyTunnel,
@@ -77,7 +79,9 @@ async function startMockSocks5Server(expectedAuth?: { user: string; pass: string
   server: net.Server;
   port: number;
   seenTargets: Array<{ host: string; port: number }>;
+  readonly forwardedBytes: number;
 }> {
+  let forwardedBytes = 0;
   const seenTargets: Array<{ host: string; port: number }> = [];
   const server = net.createServer((client) => {
     let stage: 'greeting' | 'auth' | 'request' | 'pipe' = 'greeting';
@@ -163,7 +167,10 @@ async function startMockSocks5Server(expectedAuth?: { user: string; pass: string
     };
 
     client.on('data', (chunk) => {
-      if (stage === 'pipe') return;
+      if (stage === 'pipe') {
+        forwardedBytes += chunk.length;
+        return;
+      }
       buf = Buffer.concat([buf, chunk]);
       processBuf();
     });
@@ -171,8 +178,90 @@ async function startMockSocks5Server(expectedAuth?: { user: string; pass: string
 
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address() as net.AddressInfo;
-  return { server, port: addr.port, seenTargets };
+  return { server, port: addr.port, seenTargets, get forwardedBytes() { return forwardedBytes; } };
 }
+
+test('middleman sends HTTP request bytes over the established SOCKS tunnel', async (t) => {
+  const origin = http.createServer((_req, res) => res.end('local origin'));
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    origin.close();
+    origin.closeAllConnections();
+  });
+  const originPort = (origin.address() as net.AddressInfo).port;
+  const socks = await startMockSocks5Server();
+  t.after(() => { socks.server.close(); });
+  const [profile] = createDefaultProfiles();
+  profile.upstreamProxy = { enabled: true, protocol: 'socks5', host: '127.0.0.1', port: socks.port };
+  const gateway = new MiddlemanProxyServer(() => profile, () => []);
+  const port = await gateway.start();
+  t.after(() => gateway.stop());
+  const body = await new Promise<string>((resolve, reject) => {
+    http.get({
+      hostname: '127.0.0.1', port, path: `http://127.0.0.1:${originPort}/sample`,
+      agent: false, signal: AbortSignal.timeout(3000),
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => resolve(data));
+      res.on('error', reject);
+    }).on('error', reject);
+  });
+  assert.equal(body, 'local origin');
+  assert.deepEqual(socks.seenTargets, [{ host: '127.0.0.1', port: originPort }]);
+  assert.ok(socks.forwardedBytes > 0, 'Gateway opened a tunnel but sent the HTTP request directly');
+});
+
+test('invalid upstream settings never fall back to direct HTTP or CONNECT', async (t) => {
+  const [profile] = createDefaultProfiles();
+  profile.upstreamProxy = { enabled: true, protocol: 'http', host: '', port: 0 };
+  const origin = http.createServer((_req, res) => res.end('unexpected direct connection'));
+  let connections = 0;
+  origin.on('connection', () => { connections++; });
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  t.after(() => { origin.close(); origin.closeAllConnections(); });
+  const destination = '127.0.0.1:' + (origin.address() as net.AddressInfo).port;
+  const gateway = new MiddlemanProxyServer(() => profile, () => []);
+  const port = await gateway.start();
+  t.after(() => gateway.stop());
+  for (const method of ['GET', 'CONNECT']) {
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1', port, agent: false, method, signal: AbortSignal.timeout(3000),
+        path: method === 'CONNECT' ? destination : 'http://' + destination + '/',
+      });
+      req.on('response', (res) => { res.resume(); resolve(res.statusCode); });
+      req.on('connect', (res, socket) => { socket.destroy(); resolve(res.statusCode); });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(status, 502);
+  }
+  assert.equal(connections, 0);
+});
+
+test('proxy credentials from the client never reach a direct destination', async (t) => {
+  const [profile] = createDefaultProfiles();
+  const origin = http.createServer((req, res) => res.end(req.headers['proxy-authorization'] ? 'leaked' : 'clean'));
+  await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+  t.after(() => { origin.close(); });
+  const destination = 'http://127.0.0.1:' + (origin.address() as net.AddressInfo).port;
+  const gateway = new MiddlemanProxyServer(() => profile, () => []);
+  const port = await gateway.start();
+  t.after(() => gateway.stop());
+  const body = await new Promise<string>((resolve, reject) => {
+    http.get({
+      hostname: '127.0.0.1', port, path: destination + '/', agent: false,
+      headers: { 'Proxy-Authorization': 'Basic fixture' }, signal: AbortSignal.timeout(3000),
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => resolve(data));
+      res.on('error', reject);
+    }).on('error', reject);
+  });
+  assert.equal(body, 'clean');
+});
 
 test('validateUpstreamProxy and parseUpstreamProxyUrl support http, https, socks4, and socks5', () => {
   const s5 = parseUpstreamProxyUrl('socks5://qauser:secret@proxy.example.com:1080');

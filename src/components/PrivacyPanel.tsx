@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, Check, Activity, RotateCcw, Search, Save } from 'lucide-react';
+import { Plus, Trash2, Check, RotateCcw, Search, Save } from 'lucide-react';
 import { createDefaultTlsFingerprint, USER_AGENT_PRESETS } from '../shared/defaults';
 import {
   DEVICE_CATEGORIES,
@@ -32,9 +32,8 @@ import type {
 } from '../shared/types';
 import { CustomDevicePresetForm } from './CustomDevicePresetForm';
 import { DeviceThumbnailPreview } from './DeviceThumbnailPreview';
+import { ProxyChecker, type ProxyCheckerProps } from './ProxyChecker';
 import { TlsCipherPinningSection } from './TlsCipherPinningSection';
-
-export type { TlsProbeResult };
 
 interface PrivacyPanelProps {
   profile: BrowserProfile;
@@ -43,11 +42,7 @@ interface PrivacyPanelProps {
   onSaveProfile: (updated: BrowserProfile) => Promise<void>;
   onSaveCustomDevicePreset?: (input: CustomDevicePresetInput) => Promise<DevicePreset>;
   onDeleteCustomDevicePreset?: (id: string) => Promise<void>;
-  onTestUpstreamProxy: (config: BrowserProfile['upstreamProxy']) => Promise<{
-    ok: boolean;
-    latencyMs: number;
-    message: string;
-  }>;
+  onTestUpstreamProxy: ProxyCheckerProps['onTest'];
   onProbeTls?: (config: TlsFingerprintConfig) => Promise<TlsProbeResult>;
 }
 
@@ -61,11 +56,15 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
   onTestUpstreamProxy,
   onProbeTls,
 }) => {
-  const [draft, setDraft] = useState<BrowserProfile>(profile);
+  // Autosaves replace the profile object even when no settings changed.
+  // Keep edits local until saved. The parent remounts this form on profile switch.
+  const [edits, setEdits] = useState<BrowserProfile | null>(null);
+  const draft = edits ?? profile;
+  const setDraft = (change: React.SetStateAction<BrowserProfile>) => {
+    setEdits((current) => typeof change === 'function' ? change(current ?? profile) : change);
+  };
   const [newHeaderName, setNewHeaderName] = useState('');
   const [newHeaderValue, setNewHeaderValue] = useState('');
-  const [proxyTestMsg, setProxyTestMsg] = useState<string | null>(null);
-  const [proxyTestOk, setProxyTestOk] = useState<boolean | null>(null);
   const [proxyUrlInput, setProxyUrlInput] = useState('');
   const [proxyUrlError, setProxyUrlError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -75,11 +74,6 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
   const [syncDeviceFingerprint, setSyncDeviceFingerprint] = useState(true);
   const [customFormOpen, setCustomFormOpen] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    setDraft(profile);
-    setSaveError(null);
-  }, [profile]);
 
   useEffect(() => {
     return () => {
@@ -119,10 +113,16 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
       return;
     }
     setSaveError(null);
-    const cleaned = { ...next, userAgent: uaCheck.value };
+    const cleaned = {
+      ...next,
+      userAgent: uaCheck.value,
+      offlineMode: profile.offlineMode,
+      throttling: profile.throttling,
+    };
     setDraft(cleaned);
     try {
       await onSaveProfile(cleaned);
+      setEdits((current) => current === cleaned ? null : current);
       setSavedMsg('Applied to active Chromium session and middleman proxy.');
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => setSavedMsg(null), 2500);
@@ -181,14 +181,6 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
       },
     });
     setProxyUrlInput('');
-  };
-
-  const handleTestProxy = async () => {
-    setProxyTestOk(null);
-    setProxyTestMsg('Testing upstream proxy connection...');
-    const res = await onTestUpstreamProxy(draft.upstreamProxy);
-    setProxyTestOk(res.ok);
-    setProxyTestMsg(res.message);
   };
 
   const tlsConfig: TlsFingerprintConfig = draft.tlsFingerprint || createDefaultTlsFingerprint('chrome-134');
@@ -929,31 +921,7 @@ export const PrivacyPanel: React.FC<PrivacyPanelProps> = ({
                   : 'HTTP proxy forwards requests and HTTPS CONNECT tunnels with optional Basic Proxy-Authorization.'}
           </p>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              data-testid="test-upstream-proxy-btn"
-              onClick={() => void handleTestProxy()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[2px] border border-[var(--border-strong)] text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-            >
-              <Activity className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Test Upstream Connection</span>
-            </button>
-            {proxyTestMsg && (
-              <span
-                data-testid="upstream-proxy-test-msg"
-                className={`text-xs font-mono ${
-                  proxyTestOk === true
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : proxyTestOk === false
-                      ? 'text-red-500'
-                      : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {proxyTestMsg}
-              </span>
-            )}
-          </div>
+          <ProxyChecker config={draft.upstreamProxy} onTest={onTestUpstreamProxy} />
         </section>
 
         {/* Challenge Gate & Automated Session Saving */}

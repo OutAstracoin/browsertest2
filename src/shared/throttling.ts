@@ -1,4 +1,4 @@
-import type { CpuThrottleRate, NetworkThrottlePreset, ThrottlingConfig } from './types';
+import type { BrowserProfile, CpuThrottleRate, NetworkThrottlePreset, ThrottlingConfig } from './types';
 
 export interface NetworkThrottleDefinition {
   id: NetworkThrottlePreset;
@@ -89,6 +89,35 @@ export function normalizeNetworkThrottlePreset(preset: unknown, offlineMode?: bo
     return preset;
   }
   return 'none';
+}
+
+type ProfileNetworkSettings = Pick<BrowserProfile, 'offlineMode' | 'throttling'>;
+
+export function resolveProfileThrottling(profile: ProfileNetworkSettings): ThrottlingConfig {
+  return {
+    cpuRate: clampCpuThrottleRate(profile.throttling?.cpuRate),
+    networkPreset: normalizeNetworkThrottlePreset(profile.throttling?.networkPreset, profile.offlineMode),
+  };
+}
+
+function lastOnlinePreset(profile: ProfileNetworkSettings): NetworkThrottlePreset {
+  const preset = normalizeNetworkThrottlePreset(profile.throttling?.networkPreset);
+  return preset === 'offline' ? 'none' : preset;
+}
+
+// Keep the last online speed while disconnected. Older profiles may store
+// 'offline' in the preset itself, with no previous speed to recover.
+export function profileNetworkSettings(profile: ProfileNetworkSettings, next: ThrottlingConfig): ProfileNetworkSettings {
+  const offlineMode = next.networkPreset === 'offline';
+  return {
+    offlineMode,
+    throttling: { cpuRate: next.cpuRate, networkPreset: offlineMode ? lastOnlinePreset(profile) : next.networkPreset },
+  };
+}
+
+export function toggleOfflineThrottling(profile: ProfileNetworkSettings): ThrottlingConfig {
+  const { cpuRate, networkPreset } = resolveProfileThrottling(profile);
+  return { cpuRate, networkPreset: networkPreset === 'offline' ? lastOnlinePreset(profile) : 'offline' };
 }
 
 export function getNetworkThrottleDefinition(preset: NetworkThrottlePreset): NetworkThrottleDefinition {

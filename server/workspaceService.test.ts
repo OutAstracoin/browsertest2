@@ -34,13 +34,14 @@ test('HttpError and asyncRoute preserve explicit 4xx status codes and fallback s
     throw new HttpError(401, 'Invalid passphrase');
   }, 500);
 
-  await new Promise<void>((resolve) => {
-    handler({} as Request, mockRes, () => resolve());
-    setTimeout(resolve, 15);
-  });
-
+  await handler({} as Request, mockRes, assert.fail);
   assert.equal(capturedStatus, 401);
   assert.deepEqual(capturedBody, { error: 'Invalid passphrase' });
+
+  const syncHandler = asyncRoute(() => { throw new Error('Bad input'); }, 400);
+  await syncHandler({} as Request, mockRes, assert.fail);
+  assert.equal(capturedStatus, 400);
+  assert.deepEqual(capturedBody, { error: 'Bad input' });
 });
 
 test('upsertItemById updates matching items in place and respects prepend/append order', () => {
@@ -75,8 +76,54 @@ test('parseScrapeZipOptionsFromQuery and normalizeScrapeZipOptions handle defaul
   });
 });
 
+function createWorkspaceService(storedSnapshot = createInitialWorkspaceSnapshot()) {
+  return new WorkspaceService({
+    getSnapshot: () => storedSnapshot,
+    getSummary: () => ({
+      initialized: true,
+      unlocked: true,
+      hasCustomPassphrase: false,
+      algorithm: 'AES-256-GCM + scrypt',
+      lastSavedAt: new Date().toISOString(),
+    }),
+    updateSnapshot: (updater: (ws: WorkspaceSnapshot) => WorkspaceSnapshot) => {
+      storedSnapshot = updater(storedSnapshot);
+      return storedSnapshot;
+    },
+  });
+}
+
+test('settings updates preserve newer sessions and duplicated profiles start without a session', () => {
+  const service = createWorkspaceService();
+  const draft = service.getActiveProfile();
+  const snapshot = {
+    savedAt: new Date().toISOString(), url: 'https://example.test/', cookies: [],
+    localStorage: { theme: 'dark' }, sessionStorage: {},
+  };
+  assert.ok(service.saveProfileSession(draft.id, snapshot));
+  service.saveProfileSettings({ ...draft, name: 'Updated' });
+  assert.equal(service.getActiveProfile().name, 'Updated');
+  assert.deepEqual(service.getActiveProfile().savedSession, snapshot);
+
+  const next = service.saveProfileSettings({ ...service.getActiveProfile(), id: 'copy' });
+  assert.equal(next.profiles.at(-1)?.id, 'copy');
+  assert.equal(next.profiles.at(-1)?.savedSession, undefined);
+  service.mutate((base) => ({ ...base, activeProfileId: 'copy' }));
+  assert.equal(service.saveProfileSession(draft.id, { ...snapshot, localStorage: {} }), null);
+  assert.deepEqual(service.getActiveSnapshot().profiles[0].savedSession, snapshot);
+  assert.equal(service.getActiveProfile().savedSession, undefined);
+});
+
+test('profile saves reject duplicate Chromium directories before changing the workspace', () => {
+  const service = createWorkspaceService();
+  const active = service.getActiveProfile();
+  const before = service.getActiveSnapshot().profiles.length;
+  assert.throws(() => service.saveProfileSettings({ ...active, id: active.id.toUpperCase() }), /directory/);
+  assert.equal(service.getActiveSnapshot().profiles.length, before);
+});
+
 test('WorkspaceService syncAllRuntimePolicies propagates every policy including proxyHeaderRules', async () => {
-  let storedSnapshot: WorkspaceSnapshot = createInitialWorkspaceSnapshot();
+  const storedSnapshot = createInitialWorkspaceSnapshot();
   storedSnapshot.proxyHeaderRules = [
     {
       id: 'ph-1',
@@ -90,22 +137,7 @@ test('WorkspaceService syncAllRuntimePolicies propagates every policy including 
     },
   ];
 
-  const mockVault = {
-    getSnapshot: () => storedSnapshot,
-    getSummary: () => ({
-      initialized: true,
-      unlocked: true,
-      hasCustomPassphrase: false,
-      algorithm: 'AES-256-GCM + scrypt',
-      lastSavedAt: new Date().toISOString(),
-    }),
-    updateSnapshot: (updater: (ws: WorkspaceSnapshot) => WorkspaceSnapshot) => {
-      storedSnapshot = updater(storedSnapshot);
-      return storedSnapshot;
-    },
-  };
-
-  const service = new WorkspaceService(mockVault);
+  const service = createWorkspaceService(storedSnapshot);
   let syncedPolicies: Record<string, unknown> | null = null;
   let syncedExtCount = 0;
 

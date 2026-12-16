@@ -9,7 +9,7 @@ A Chromium-based browser testing, HTTP/HTTPS traffic inspection, security/privac
 - **Backend Control Server (`server.ts`)**: Hosts the REST API, WebSocket event bus (`/ws`), sandbox WebSocket echo server (`/ws-echo`), built-in QA Sandbox web targets (`/sandbox/*`), and orchestrates Chromium + the middleman proxy.
 - **Built-in Chromium Engine (`server/chromium.ts`)**: Spawns and controls isolated Chromium browser profiles over raw CDP (`Page`, `Network`, `Fetch`, `Emulation`, `Runtime`, `Debugger`, `Input`), streaming live screenshots/screencasts, managing multi-tab sessions, and enforcing runtime policies.
 - **Middleman Proxy Gateway (`server/proxy.ts`)**: Local HTTP/CONNECT proxy gateway bound to `127.0.0.1` supporting upstream proxy routing, custom profile/plugin header injection, OAuth Bearer auto-injection, JA3/JA4 TLS cipher controls, and HTTP mock overrides.
-- **Encrypted Local Vault (`server/vault.ts` + `src/utils/offlineDb.ts`)**: Encrypts workspace state (profiles, mock rules, OAuth tokens, automation suites, load test configs, extensions) with `AES-256-GCM` + `scrypt` key derivation on disk and mirrors offline state into browser IndexedDB.
+- **Encrypted Local Vault (`server/vault.ts` + `src/utils/offlineDb.ts`)** stores workspace state on disk using `AES-256-GCM` and `scrypt`. The browser mirrors only workspaces without a custom vault passphrase into IndexedDB.
 - **Electron Desktop Shell (`electron/main.ts`, `electron/preload.ts`)**: Packages the workbench and embedded Node server into a standalone desktop app with context isolation, restricted IPC, and pop-out Chromium windows (`?popout=1`).
 
 ---
@@ -19,6 +19,7 @@ A Chromium-based browser testing, HTTP/HTTPS traffic inspection, security/privac
 ### Prerequisites
 - Node.js `>= 20`
 - Chromium / Chrome installed locally (or set `CHROMIUM_EXECUTABLE_PATH`)
+- OpenSSL on `PATH` for the local TLS probe and its tests. The probe generates a temporary localhost certificate and trusts it only for its own connection.
 - Optional: `ffmpeg` (or `FFMPEG_PATH`) for `.webm` session video export
 - Optional: `GEMINI_API_KEY` in `.env` for AI-assisted Playwright test generation (`server/gemini.ts`)
 
@@ -29,13 +30,16 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser.
+Open `http://127.0.0.1:3000` in your browser. The workbench binds to loopback by default.
 
 ### Production Build & Unit Tests
 
 ```bash
-# Run pure unit tests (API fuzzer, HTTP compare, security scan, waterfall, mock rules, HAR diff, HAR export, OAuth, TLS, WebSockets, throttling, load testing)
-npx --yes tsx --test src/shared/*.test.ts
+# Run shared, client utility, and server tests
+node --import tsx --test src/shared/*.test.ts src/utils/*.test.ts server/*.test.ts
+
+# Verify sessions, vault locks and proxy changes with temporary profiles and loopback fixtures
+node --import tsx --test server/*.integration.ts
 
 # Type-check and build frontend bundle
 npm run lint
@@ -64,10 +68,16 @@ npm run electron:build
 - Interactive Chromium viewport streamed over WebSocket with full mouse/keyboard dispatch.
 - Multi-tab bar (`+ New Tab`, switch active tab, close tab) and **Pop-Out Window** (`?popout=1`) to run the viewport in a dedicated browser window.
 - Viewport size presets (`1280×800`, `1440×900`, `768×1024`, `390×844`) and live **CPU throttling** (`1x`, `2x`, `4x`, `6x`) + **Network throttling** (`No Throttle`, `4G`, `3G`, `Slow 3G`, `Offline`).
+- The sidebar and network menu share the same offline setting. Reconnecting from the sidebar restores the last online speed and keeps the selected CPU rate. Older profiles without a saved speed reconnect without network throttling.
 - One-click **Save Session Snapshot** (captures cookies, `localStorage`, and `sessionStorage`) and full **Session Video Recording** (`.webm` capture stored in the Recordings library).
 
 ### 2. Middleman Proxy & Upstream Routing (`Privacy & Headers` + `Proxy Plugins`)
-- Routes browser traffic through a loopback middleman HTTP/CONNECT proxy with configurable upstream HTTP/HTTPS proxy credentials and connectivity health checks (`/api/proxy/test`).
+- Routes browser traffic through a loopback gateway with HTTP, HTTPS, SOCKS4/4a and SOCKS5 upstream support. **Test Upstream Connection** (`POST /api/proxy/test`) checks connectivity without contacting a public IP service.
+- Applying a new upstream route or changing its credentials closes existing proxy connections. Clients reconnect through the updated route. Invalid upstream settings block forwarding. Only the proxy transport may supply `Proxy-Authorization`.
+- To inspect a configured proxy, enable it in **Privacy & Headers**, choose **Check type & anonymity**, review the disclosure and select **Allow and check once**. This tests the form values without saving them. Each run requires confirmation. The separate `POST /api/proxy/classify` route requires JSON with `config` and the current `PROXY_CHECK_CONSENT` acknowledgement from `src/shared/rules.ts`.
+  - [httpbin](https://httpbin.org/) receives HTTPS requests through the proxy and directly, plus an HTTP request through the proxy. It can see the source IPs and forwarded headers. The checker uses proxy credentials only at the proxy hop and sends no browser cookies or profile headers. Use a trusted proxy since a misconfigured forwarder can expose credentials.
+  - A direct HTTPS lookup sends the observed HTTPS exit IP to [proxycheck.io](https://proxycheck.io/api/), which also sees the direct IP. Its allocation estimate is **Residential**, **Hosting / data center**, **Business**, **Wireless** or **Unknown**. Provider flags such as VPN and Tor are separate. A missing or rate-limited lookup leaves the network type unknown.
+  - **Transparent** means the direct IP appeared in the proxied origin or headers. **Anonymous** means there was forwarding evidence without the direct IP. **Elite** means both HTTP and HTTPS hid the direct IP and showed no additional proxy indicators. Missing evidence can produce **Unknown**. These observations describe a single check and cannot guarantee anonymity or prove a physical residential connection.
 - **Proxy Plugins Engine**: Apply declarative rules (`add-header`, `remove-header`, `block`, `tag`) and inject page init scripts (e.g., CORS auditor, QA cookie banner auto-dismiss, analytics/beacon blocker).
 
 ### 3. HTTP Mock Rules Engine (`Mock Rules`)
@@ -136,7 +146,11 @@ npm run electron:build
 
 ### 15. Profiles, Encrypted Vault, Recordings & Export/Import
 - Switch isolated Chromium user-data directories (`Default QA Sandbox`, `Mobile Strict Privacy`, `Staging Auth Session`, or custom profiles).
+- **Snapshot** and **Restore** require an unlocked vault and the active Chromium profile. Saving settings preserves the latest snapshot. Duplicating a profile copies its settings and leaves the saved session behind.
+- Restoring replaces the profile's cookies and applies saved web storage once in the top-level page at the saved origin (scheme, host, and port). Later reloads keep subsequent edits. A local snapshot cannot restore expired server-side sessions.
 - Lock/unlock workspace with custom vault passphrase (`Profiles & Vault`), review recorded `.webm` videos (`Recordings`), and export/import plain or passphrase-encrypted workspace bundles (`Export & Import`).
+- Setting a custom passphrase removes the browser's offline workspace copy. On a locked startup Chromium waits for unlock. Locking a running workspace keeps tabs open, stops browser automation, closes proxy connections and hides browser controls, traffic and live events until unlock. The local sandbox pages remain available.
+- Both import formats preserve persistent proxy header rules and custom device presets. Imports reject invalid profile settings and IDs that would map to the same Chromium directory, including case-only differences.
 
 ---
 

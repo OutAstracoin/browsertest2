@@ -9,31 +9,26 @@ import {
   createInitialWorkspaceSnapshot,
   normalizeWorkspaceSnapshot,
 } from '../src/shared/defaults';
+import { profileDirectoryKey } from '../src/shared/rules';
 import type {
   BrowserProfile,
   ChromiumExtension,
   ConsoleLogEntry,
   DevicePreset,
-  FuzzRunSummary,
-  InterceptedRequest,
-  LoadTestRunSummary,
-  MessagingRecord,
   MockRule,
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
   RequestInterceptorConfig,
+  SavedSessionState,
   ScrapeConfig,
   ScrapeZipExportOptions,
-  ScrapedAssetRecord,
-  ScrapedNetworkRecord,
-  ScriptCompilationEvent,
   ScriptMonitorConfig,
-  StorageChangeRecord,
-  VaultStateSummary,
   WebSocketConnectionInfo,
   WebSocketFrameEntry,
+  WorkbenchStatePayload,
+  WorkspaceBootstrapPayload,
   WorkspaceSnapshot,
 } from '../src/shared/types';
 import type { ChromiumEngine } from './chromium';
@@ -42,25 +37,6 @@ import type { ApiFuzzRunner } from './fuzzer';
 import type { LoadTestRunner } from './loadTester';
 import type { ScrapeLogger } from './scraper';
 import type { EncryptedVaultStore } from './vault';
-
-export interface WorkspaceBootstrapPayload {
-  vault: VaultStateSummary;
-  proxyPort: number;
-  browser: ReturnType<ChromiumEngine['getStatus']>;
-  workspace: WorkspaceSnapshot | null;
-  pendingIntercepts: InterceptedRequest[];
-  networkLogs: NetworkLogEntry[];
-  consoleLogs: ConsoleLogEntry[];
-  scrapedNetwork: ScrapedNetworkRecord[];
-  storageChanges: StorageChangeRecord[];
-  messagingRecords: MessagingRecord[];
-  scriptEvents: ScriptCompilationEvent[];
-  scrapedAssets: ScrapedAssetRecord[];
-  wsFrames: WebSocketFrameEntry[];
-  wsConnections: WebSocketConnectionInfo[];
-  activeLoadTest: LoadTestRunSummary | null;
-  activeFuzzRun: FuzzRunSummary | null;
-}
 
 export interface PolicySyncTargets {
   chromium: Pick<ChromiumEngine, 'updateRuntimePolicies'>;
@@ -133,21 +109,16 @@ export function normalizeScrapeZipOptions(raw?: Partial<ScrapeZipExportOptions>)
  */
 export class WorkspaceService {
   private readonly vault: Pick<EncryptedVaultStore, 'getSnapshot' | 'getSummary' | 'updateSnapshot'>;
-  private fallbackSnapshot: WorkspaceSnapshot;
+  // Used only to construct idle services on locked startup. Never cache decrypted workspace data here.
+  private readonly fallbackSnapshot = createInitialWorkspaceSnapshot();
 
   constructor(vault: Pick<EncryptedVaultStore, 'getSnapshot' | 'getSummary' | 'updateSnapshot'>) {
     this.vault = vault;
-    this.fallbackSnapshot = normalizeWorkspaceSnapshot(vault.getSnapshot() || createInitialWorkspaceSnapshot());
   }
 
   public getActiveSnapshot(): WorkspaceSnapshot {
     const fromVault = this.vault.getSnapshot();
-    if (fromVault) {
-      const normalized = normalizeWorkspaceSnapshot(fromVault);
-      this.fallbackSnapshot = normalized;
-      return normalized;
-    }
-    return this.fallbackSnapshot;
+    return fromVault ? normalizeWorkspaceSnapshot(fromVault) : this.fallbackSnapshot;
   }
 
   public getActiveProfile(): BrowserProfile {
@@ -197,9 +168,34 @@ export class WorkspaceService {
 
   public mutate(updater: (current: WorkspaceSnapshot) => WorkspaceSnapshot): WorkspaceSnapshot {
     const next = this.vault.updateSnapshot((raw) => updater(normalizeWorkspaceSnapshot(raw)));
-    const normalized = normalizeWorkspaceSnapshot(next);
-    this.fallbackSnapshot = normalized;
-    return normalized;
+    return normalizeWorkspaceSnapshot(next);
+  }
+
+  // Only session capture and workspace import own saved data. A settings form can
+  // be older than the latest autosave, or be based on another profile.
+  public saveProfileSettings(profile: BrowserProfile): WorkspaceSnapshot {
+    return this.mutate((base) => {
+      const key = profileDirectoryKey(profile.id);
+      if (base.profiles.some((item) => item.id !== profile.id && profileDirectoryKey(item.id) === key)) {
+        throw new Error('Another profile already uses this Chromium directory.');
+      }
+      const previous = base.profiles.find((item) => item.id === profile.id);
+      const updated = { ...profile, savedSession: previous?.savedSession };
+      return { ...base, profiles: upsertItemById(base.profiles, updated, 'append') };
+    });
+  }
+
+  public saveProfileSession(profileId: string, snapshot: SavedSessionState): WorkspaceSnapshot | null {
+    // A profile switch or vault lock can finish while Chromium is capturing.
+    if (this.vault.getSnapshot()?.activeProfileId !== profileId) return null;
+    return this.mutate((base) => ({
+      ...base,
+      profiles: base.profiles.map((profile) =>
+        profile.id === profileId
+          ? { ...profile, savedSession: snapshot, updatedAt: new Date().toISOString() }
+          : profile,
+      ),
+    }));
   }
 
   /**
@@ -228,13 +224,22 @@ export class WorkspaceService {
   public buildStatePayload(
     proxyPort: number,
     chromium: Pick<ChromiumEngine, 'getStatus' | 'getPendingIntercepts'>,
-  ) {
+  ): WorkbenchStatePayload {
     const vaultSummary = this.vault.getSummary();
+    if (!vaultSummary.unlocked) {
+      return {
+        vault: vaultSummary, workspace: null, proxyPort: 0, pendingIntercepts: [],
+        browser: {
+          running: false, currentUrl: 'about:blank', profileId: '', activeTabId: '', tabs: [],
+          isMacroRecording: false, isAutomationRunning: false, challengePaused: false,
+        },
+      };
+    }
     return {
       vault: vaultSummary,
       proxyPort,
       browser: chromium.getStatus(),
-      workspace: vaultSummary.unlocked ? this.getActiveSnapshot() : null,
+      workspace: this.getActiveSnapshot(),
       pendingIntercepts: chromium.getPendingIntercepts(),
     };
   }
@@ -243,8 +248,15 @@ export class WorkspaceService {
    * Single source of truth for full state hydration (shared by WebSocket `init` and `GET /api/state`).
    */
   public buildBootstrapPayload(sources: BootstrapPayloadSources): WorkspaceBootstrapPayload {
+    const state = this.buildStatePayload(sources.proxyPort, sources.chromium);
+    if (!state.vault.unlocked) {
+      return {
+        ...state, networkLogs: [], consoleLogs: [], scrapedNetwork: [], storageChanges: [], messagingRecords: [],
+        scriptEvents: [], scrapedAssets: [], wsFrames: [], wsConnections: [], activeLoadTest: null, activeFuzzRun: null,
+      };
+    }
     return {
-      ...this.buildStatePayload(sources.proxyPort, sources.chromium),
+      ...state,
       networkLogs: sources.networkBuffer.slice(0, 120),
       consoleLogs: sources.consoleBuffer.slice(0, 120),
       scrapedNetwork: sources.scrapeLogger.scrapedNetwork.slice(0, 120),

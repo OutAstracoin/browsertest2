@@ -1,7 +1,7 @@
 import net from 'node:net';
 import tls from 'node:tls';
 import { normalizeUpstreamProxyProtocol, validateUpstreamProxy } from '../src/shared/rules';
-import type { UpstreamProxyConfig } from '../src/shared/types';
+import type { ProxyTestResult, UpstreamProxyConfig } from '../src/shared/types';
 
 const MAX_CONNECT_HEADER_BYTES = 16384;
 
@@ -222,6 +222,16 @@ function connectRawSocket(
   });
 }
 
+export function upstreamProxyAuthorization(config: UpstreamProxyConfig): string | undefined {
+  if (!config.username) return undefined;
+  const credentials = Buffer.from(`${config.username}:${config.password || ''}`);
+  return `Basic ${credentials.toString('base64')}`;
+}
+
+export function upstreamProxyHost(config: UpstreamProxyConfig): string {
+  return config.host.trim().replace(/^\[|\]$/g, '');
+}
+
 async function performHttpConnectHandshake(
   socket: net.Socket,
   reader: SocketBufferedReader,
@@ -232,17 +242,16 @@ async function performHttpConnectHandshake(
 ): Promise<void> {
   const safeHost = net.isIPv6(destHost) ? `[${destHost}]` : destHost;
   let req = `CONNECT ${safeHost}:${destPort} HTTP/1.1\r\nHost: ${safeHost}:${destPort}\r\n`;
-  if (config.username) {
-    const auth = Buffer.from(`${config.username}:${config.password || ''}`).toString('base64');
-    req += `Proxy-Authorization: Basic ${auth}\r\n`;
-  }
+  const auth = upstreamProxyAuthorization(config);
+  if (auth) req += `Proxy-Authorization: ${auth}\r\n`;
   req += '\r\n';
   socket.write(req);
 
   const headerBuf = await reader.readUntilDelimiter('\r\n\r\n', MAX_CONNECT_HEADER_BYTES, deadlineMs);
   const statusLine = headerBuf.toString('utf8').split('\r\n', 1)[0] || '';
   if (!/^HTTP\/\d\.\d\s+200\b/i.test(statusLine)) {
-    throw new Error(`Upstream proxy CONNECT rejected: ${statusLine || 'Bad Gateway'}`);
+    const status = /^HTTP\/\d\.\d\s+\d{3}\b/i.exec(statusLine)?.[0];
+    throw new Error(`Upstream proxy CONNECT rejected: ${status || 'Bad Gateway'}`);
   }
 }
 
@@ -430,7 +439,7 @@ export async function openUpstreamProxyTunnel(
   const deadlineMs = Date.now() + timeoutMs;
 
   const socket = await connectRawSocket(
-    config.host.trim(),
+    upstreamProxyHost(config),
     Number(config.port),
     protocol === 'https',
     timeoutMs,
@@ -458,7 +467,7 @@ export async function openUpstreamProxyTunnel(
 export async function probeUpstreamProxyProtocol(
   config: UpstreamProxyConfig,
   options?: { timeoutMs?: number; tlsRejectUnauthorized?: boolean },
-): Promise<{ ok: boolean; latencyMs: number; message: string }> {
+): Promise<ProxyTestResult> {
   const check = validateUpstreamProxy(config);
   if (!check.valid) {
     return { ok: false, latencyMs: 0, message: check.error || 'Invalid configuration' };
@@ -480,7 +489,7 @@ export async function probeUpstreamProxyProtocol(
   let reader: SocketBufferedReader | null = null;
   try {
     socket = await connectRawSocket(
-      config.host.trim(),
+      upstreamProxyHost(config),
       Number(config.port),
       protocol === 'https',
       timeoutMs,

@@ -18,7 +18,7 @@ interface ProfilesVaultPanelProps {
   onActivateProfile: (id: string) => Promise<void>;
   onCreateOrUpdateProfile: (profile: BrowserProfile) => Promise<void>;
   onDeleteProfile: (id: string) => Promise<void>;
-  onSaveSession: (id: string) => Promise<void>;
+  onSaveSession: () => Promise<void>;
   onRestoreSession: (id: string) => Promise<void>;
   onSetVaultPassphrase: (passphrase: string) => Promise<void>;
   onLockVault: () => Promise<void>;
@@ -91,6 +91,7 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
       ...structuredClone(profile),
       id: `profile-${Date.now()}`,
       name: `${profile.name} (Copy)`,
+      savedSession: undefined,
       updatedAt: new Date().toISOString(),
     };
     await onCreateOrUpdateProfile(dup);
@@ -269,7 +270,7 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
                       {isActive && (
                         <button
                           type="button"
-                          onClick={() => void onSaveSession(p.id)}
+                          onClick={() => void onSaveSession()}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-strong)] text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Save className="w-3.5 h-3.5" aria-hidden="true" />
@@ -374,12 +375,15 @@ export const ProfilesVaultPanel: React.FC<ProfilesVaultPanelProps> = ({
               <span>Offline Browser Cache (IndexedDB)</span>
             </div>
             <p className="text-xs text-[var(--ink-muted)]">
-              Workspace configurations and built-in sandbox targets are mirrored locally in WebCrypto AES-GCM encrypted
-              IndexedDB for seamless offline mode testing.
+              {vault.hasCustomPassphrase
+                ? 'Offline mirroring is disabled because this vault uses a custom passphrase.'
+                : 'The browser keeps a local copy of workspace settings for offline use. Setting a vault passphrase removes this copy.'}
             </p>
-            <div className="text-xs font-mono text-slate-500 tabular-nums">
-              Last local mirror: {offlineSyncTime ? new Date(offlineSyncTime).toLocaleTimeString() : 'Synced'}
-            </div>
+            {!vault.hasCustomPassphrase && (
+              <div className="text-xs font-mono text-slate-500 tabular-nums">
+                Last local mirror · {offlineSyncTime ? new Date(offlineSyncTime).toLocaleTimeString() : 'Not synced'}
+              </div>
+            )}
           </div>
         </section>
       </div>

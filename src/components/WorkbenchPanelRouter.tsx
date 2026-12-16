@@ -16,6 +16,7 @@ import type {
   TlsFingerprintConfig,
 } from '../shared/types';
 import { lazyWithRetry, PanelErrorBoundary, PanelLoadingFallback } from './PanelErrorBoundary';
+import { ConsoleTerminalPanel, GraphQLInspectorPanel, WebSocketInspectorPanel } from './lazyInspectorPanels';
 
 const ApiFuzzerPanel = lazyWithRetry(() =>
   import('./ApiFuzzerPanel').then((m) => ({ default: m.ApiFuzzerPanel })),
@@ -23,17 +24,11 @@ const ApiFuzzerPanel = lazyWithRetry(() =>
 const AutomationPanel = lazyWithRetry(() =>
   import('./AutomationPanel').then((m) => ({ default: m.AutomationPanel })),
 );
-const ConsoleTerminalPanel = lazyWithRetry(() =>
-  import('./ConsoleTerminalPanel').then((m) => ({ default: m.ConsoleTerminalPanel })),
-);
 const ExportImportPanel = lazyWithRetry(() =>
   import('./ExportImportPanel').then((m) => ({ default: m.ExportImportPanel })),
 );
 const ExtensionsPanel = lazyWithRetry(() =>
   import('./ExtensionsPanel').then((m) => ({ default: m.ExtensionsPanel })),
-);
-const GraphQLInspectorPanel = lazyWithRetry(() =>
-  import('./GraphQLInspectorPanel').then((m) => ({ default: m.GraphQLInspectorPanel })),
 );
 const HarDiffPanel = lazyWithRetry(() =>
   import('./HarDiffPanel').then((m) => ({ default: m.HarDiffPanel })),
@@ -67,9 +62,6 @@ const ScriptGuardPanel = lazyWithRetry(() =>
 );
 const SecurityScanPanel = lazyWithRetry(() =>
   import('./SecurityScanPanel').then((m) => ({ default: m.SecurityScanPanel })),
-);
-const WebSocketInspectorPanel = lazyWithRetry(() =>
-  import('./WebSocketInspectorPanel').then((m) => ({ default: m.WebSocketInspectorPanel })),
 );
 
 interface WorkbenchPanelRouterProps {
@@ -337,13 +329,14 @@ export const WorkbenchPanelRouter: React.FC<WorkbenchPanelRouterProps> = ({ wb }
 
         {wb.activeTab === 'privacy' && (
           <PrivacyPanel
+            key={wb.activeProfile.id}
             profile={wb.activeProfile}
             customDevicePresets={wb.customDevicePresets}
             proxyPort={wb.proxyPort}
             onSaveProfile={wb.handleSaveProfile}
             onSaveCustomDevicePreset={wb.handleSaveCustomDevicePreset}
             onDeleteCustomDevicePreset={wb.handleDeleteCustomDevicePreset}
-            onTestUpstreamProxy={(config) => workbenchApi.testUpstreamProxy(config)}
+            onTestUpstreamProxy={workbenchApi.testUpstreamProxy}
             onProbeTls={(config: TlsFingerprintConfig) => workbenchApi.probeTls(config)}
           />
         )}
@@ -362,15 +355,15 @@ export const WorkbenchPanelRouter: React.FC<WorkbenchPanelRouterProps> = ({ wb }
               wb.applyWorkspaceSnapshot(res.workspace);
               if (res.browser) wb.setBrowserStatus(res.browser);
             }}
-            onSaveSession={async (id) => {
-              const res = await workbenchApi.saveProfileSession(id);
-              wb.applyWorkspaceSnapshot(res.workspace);
-              wb.showToast('Session snapshot saved.');
-            }}
+            onSaveSession={wb.handleSaveCurrentSession}
             onRestoreSession={async (id) => {
-              await workbenchApi.restoreProfileSession(id);
-              void wb.refreshCookies();
-              wb.showToast('Restored saved session state into Chromium.');
+              try {
+                await workbenchApi.restoreProfileSession(id);
+                void wb.refreshCookies();
+                wb.showToast('Restored saved session state into Chromium.');
+              } catch (err) {
+                wb.showToast(err instanceof Error ? err.message : 'Failed to restore session snapshot.');
+              }
             }}
             onSetVaultPassphrase={async (passphrase) => {
               const res = await workbenchApi.setVaultPassphrase(passphrase);

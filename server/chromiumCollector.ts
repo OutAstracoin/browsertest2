@@ -315,40 +315,38 @@ export async function collectPageAssetsFromCdp(
 }
 
 export async function captureSessionSnapshotFromCdp(
-  cdp: CdpCommandClient | null,
-  pageUrl: string,
+  cdp: CdpCommandClient,
   cookies: CookieItem[],
 ): Promise<SavedSessionState> {
-  let localStorageData: Record<string, string> = {};
-  let sessionStorageData: Record<string, string> = {};
-
-  if (cdp) {
-    try {
-      const res = await cdp.send<{
-        result?: { value?: { local: Record<string, string>; session: Record<string, string> } };
-      }>('Runtime.evaluate', {
-        expression: `(() => {
-          const local = {}; const session = {};
-          try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) local[k] = localStorage.getItem(k) || ''; } } catch(_) {}
-          try { for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i); if (k) session[k] = sessionStorage.getItem(k) || ''; } } catch(_) {}
-          return { local, session };
-        })()`,
-        returnByValue: true,
-      });
-      localStorageData = res.result?.value?.local || {};
-      sessionStorageData = res.result?.value?.session || {};
-    } catch {
-      // Ignore storage read errors
-    }
+  // Read the URL and both stores from the same document. The tab's requested
+  // URL may already have changed while a navigation is still in flight.
+  const res = await cdp.send<{
+    result?: { value?: Pick<SavedSessionState, 'url' | 'localStorage' | 'sessionStorage'> };
+  }>('Runtime.evaluate', {
+    expression: `(() => {
+      function read(storage) {
+        const values = Object.create(null);
+        for (let i = 0; i < storage.length; i++) {
+          const key = storage.key(i);
+          if (key !== null) values[key] = storage.getItem(key);
+        }
+        return values;
+      }
+      return { url: location.href, localStorage: read(localStorage), sessionStorage: read(sessionStorage) };
+    })()`,
+    returnByValue: true,
+  });
+  const page = res.result?.value;
+  if (!page?.localStorage || !page.sessionStorage || !/^https?:\/\//i.test(page.url)) {
+    throw new Error('Cannot capture storage from this page. Wait for an HTTP or HTTPS page to load.');
   }
 
-  return {
-    savedAt: new Date().toISOString(),
-    url: pageUrl || 'about:blank',
-    cookies,
-    localStorage: localStorageData,
-    sessionStorage: sessionStorageData,
-  };
+  return { ...page, savedAt: new Date().toISOString(), cookies };
+}
+
+export interface SessionRestoreScript {
+  identifier: string;
+  origin: string;
 }
 
 export async function restoreSessionSnapshotToCdp(
@@ -359,9 +357,17 @@ export async function restoreSessionSnapshotToCdp(
     clearAllCookies: () => Promise<void>;
     setCookie: (cookie: CookieItem) => Promise<void>;
   },
-): Promise<string | null> {
+): Promise<SessionRestoreScript | null> {
+  const { origin, protocol } = new URL(snapshot.url);
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    throw new Error('A session must belong to an HTTP or HTTPS page.');
+  }
+  if (!Array.isArray(snapshot.cookies)) throw new Error('Invalid saved session cookie list.');
+  if (existingScriptId) {
+    await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: existingScriptId });
+  }
   await cookieOps.clearAllCookies();
-  for (const c of snapshot.cookies || []) {
+  for (const c of snapshot.cookies) {
     try {
       await cookieOps.setCookie(c);
     } catch {
@@ -369,33 +375,24 @@ export async function restoreSessionSnapshotToCdp(
     }
   }
 
-  if (existingScriptId) {
-    try {
-      await cdp.send('Page.removeScriptToEvaluateOnNewDocument', {
-        identifier: existingScriptId,
-      });
-    } catch {
-      // Ignore removal error
-    }
-  }
-
-  let nextScriptId: string | null = null;
   if (Object.keys(snapshot.localStorage || {}).length > 0 || Object.keys(snapshot.sessionStorage || {}).length > 0) {
     const payload = JSON.stringify({
       local: snapshot.localStorage || {},
       session: snapshot.sessionStorage || {},
     });
-    const added = await cdp.send<{ identifier?: string }>('Page.addScriptToEvaluateOnNewDocument', {
+    const added = await cdp.send<{ identifier: string }>('Page.addScriptToEvaluateOnNewDocument', {
+      worldName: 'PrismQA session restore',
       source: `(() => {
+        if (window !== window.top || location.origin !== ${JSON.stringify(origin)}) return;
         try {
-          const data = ${payload};
+          const data = JSON.parse(${JSON.stringify(payload)});
           for (const [k, v] of Object.entries(data.local)) localStorage.setItem(k, String(v));
           for (const [k, v] of Object.entries(data.session)) sessionStorage.setItem(k, String(v));
         } catch (_) {}
       })();`,
     });
-    nextScriptId = added?.identifier || null;
+    return { identifier: added.identifier, origin };
   }
 
-  return nextScriptId;
+  return null;
 }
