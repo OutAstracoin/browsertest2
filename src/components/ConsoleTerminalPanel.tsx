@@ -5,7 +5,8 @@ import {
   Clock,
   Copy,
   CornerDownLeft,
-  Download,
+  FileJson,
+  FileSpreadsheet,
   Search,
   Terminal,
   Trash2,
@@ -358,15 +359,46 @@ export const ConsoleTerminalPanel: React.FC<ConsoleTerminalPanelProps> = ({
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </button>
 
-          <button
-            type="button"
-            disabled={filteredEntries.length === 0}
-            onClick={() => terminal.exportTranscript('text', filteredEntries)}
-            className="inline-flex items-center gap-1 px-2 py-1 border border-[var(--border-strong)] bg-[var(--surface-elevated)] font-mono text-[10px] uppercase text-[var(--ink)] hover:border-[var(--accent)] disabled:opacity-45 whitespace-nowrap"
+          <div
+            className="inline-flex border border-[var(--border-strong)]"
+            role="group"
+            aria-label="Export console debugging report"
           >
-            <Download className="w-3 h-3" aria-hidden="true" />
-            <span>Export</span>
-          </button>
+            <button
+              type="button"
+              data-testid="terminal-export-json-btn"
+              aria-label="Export console logs as JSON"
+              title="Export filtered console logs as structured JSON debugging report"
+              disabled={filteredEntries.length === 0}
+              onClick={() =>
+                terminal.exportTranscript('json', filteredEntries, {
+                  filter,
+                  searchQuery: effectiveSearch.trim() || undefined,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 bg-[var(--surface-elevated)] font-mono text-[10px] uppercase text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-45 whitespace-nowrap transition-colors"
+            >
+              <FileJson className="w-3 h-3" aria-hidden="true" />
+              <span>JSON</span>
+            </button>
+            <button
+              type="button"
+              data-testid="terminal-export-csv-btn"
+              aria-label="Export console logs as CSV"
+              title="Export filtered console logs as RFC 4180 CSV debugging report"
+              disabled={filteredEntries.length === 0}
+              onClick={() =>
+                terminal.exportTranscript('csv', filteredEntries, {
+                  filter,
+                  searchQuery: effectiveSearch.trim() || undefined,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 border-l border-[var(--border-strong)] bg-[var(--surface-elevated)] font-mono text-[10px] uppercase text-[var(--ink)] hover:text-[var(--accent)] disabled:opacity-45 whitespace-nowrap transition-colors"
+            >
+              <FileSpreadsheet className="w-3 h-3" aria-hidden="true" />
+              <span>CSV</span>
+            </button>
+          </div>
 
           <button
             type="button"

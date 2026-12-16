@@ -597,15 +597,19 @@ export interface LoadTestConfig {
   suiteName: string;
   concurrency: number;
   totalRequests: number;
+  rampUpSec?: number;
   timeoutMs: number;
   delayBetweenRequestsMs: number;
   respectProfileHeaders: boolean;
   targets: LoadTestRequestTarget[];
 }
 
+export type LoadTestPhase = 'ramping' | 'steady' | 'completed' | 'aborted';
+
 export interface LoadTestSample {
   seq: number;
   timestamp: string;
+  elapsedMs?: number;
   targetId: string;
   method: string;
   url: string;
@@ -615,6 +619,19 @@ export interface LoadTestSample {
   rateLimited: boolean;
   retryAfter?: string;
   error?: string;
+}
+
+export interface LoadTestTimeseriesPoint {
+  offsetSec: number;
+  label: string;
+  rps: number;
+  successRps: number;
+  rateLimitedRps: number;
+  errorRps: number;
+  avgMs: number;
+  p95Ms: number;
+  activeWorkers: number;
+  sampleCount: number;
 }
 
 export interface LoadTestEndpointStats {
@@ -639,10 +656,15 @@ export interface LoadTestRunSummary {
   id: string;
   suiteName: string;
   status: 'running' | 'completed' | 'aborted';
+  phase?: LoadTestPhase;
   startedAt: string;
   endedAt?: string;
   elapsedMs: number;
   concurrency: number;
+  rampUpSec?: number;
+  activeWorkers?: number;
+  rampUpElapsedMs?: number;
+  rampUpProgressPct?: number;
   plannedRequests: number;
   completedRequests: number;
   success2xx: number;
@@ -658,9 +680,11 @@ export interface LoadTestRunSummary {
   p99Ms: number;
   maxMs: number;
   requestsPerSec: number;
+  peakRps?: number;
   statusCounts: Record<string, number>;
   endpointStats: LoadTestEndpointStats[];
   latencyBuckets: LoadTestLatencyBucket[];
+  timeseries?: LoadTestTimeseriesPoint[];
   recentSamples: LoadTestSample[];
 }
 

@@ -6,6 +6,8 @@ import {
   formatTerminalTranscript,
   maskSensitiveCookieValue,
   parseTerminalInput,
+  type TerminalExportFormat,
+  type TerminalReportContext,
 } from '../shared/consoleTerminal';
 import { resolveProfileDeviceMetrics } from '../shared/devices';
 import type {
@@ -67,7 +69,11 @@ export interface ConsoleTerminalController {
   isExecuting: boolean;
   executeInput: (rawInput: string, mode: TerminalMode) => Promise<void>;
   clearAll: () => Promise<void>;
-  exportTranscript: (format: 'text' | 'json', mergedEntries: TerminalEntry[]) => void;
+  exportTranscript: (
+    format: TerminalExportFormat,
+    mergedEntries: TerminalEntry[],
+    filterContext?: Pick<TerminalReportContext, 'filter' | 'searchQuery'>,
+  ) => void;
 }
 
 export function useConsoleTerminal(deps: ConsoleTerminalControllerDeps): ConsoleTerminalController {
@@ -91,14 +97,40 @@ export function useConsoleTerminal(deps: ConsoleTerminalControllerDeps): Console
     [],
   );
 
-  const exportTranscript = useCallback((format: 'text' | 'json', mergedEntries: TerminalEntry[]) => {
-    const content = formatTerminalTranscript(mergedEntries, format);
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const ext = format === 'json' ? 'json' : 'txt';
-    const mime = format === 'json' ? 'application/json' : 'text/plain;charset=utf-8';
-    triggerClientDownload(`prismqa-console-${stamp}.${ext}`, content, mime);
-    depsRef.current.onNotify(`Exported ${mergedEntries.length} console entries as .${ext}.`);
-  }, []);
+  const exportTranscript = useCallback(
+    (
+      format: TerminalExportFormat,
+      mergedEntries: TerminalEntry[],
+      filterContext?: Pick<TerminalReportContext, 'filter' | 'searchQuery'>,
+    ) => {
+      const ctx = depsRef.current;
+      const metrics = resolveProfileDeviceMetrics(ctx.activeProfile);
+      const reportContext: TerminalReportContext = {
+        activeUrl: ctx.browserStatus.currentUrl || 'about:blank',
+        profileName: ctx.activeProfile.name,
+        profileId: ctx.activeProfile.id,
+        environment: ctx.activeProfile.environment,
+        viewport: `${metrics.width}x${metrics.height}`,
+        dpr: metrics.deviceScaleFactor,
+        proxyPort: ctx.proxyPort || undefined,
+        ...(filterContext?.filter ? { filter: filterContext.filter } : {}),
+        ...(filterContext?.searchQuery ? { searchQuery: filterContext.searchQuery } : {}),
+      };
+
+      const content = formatTerminalTranscript(mergedEntries, format, reportContext);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const ext = format === 'json' ? 'json' : format === 'csv' ? 'csv' : 'txt';
+      const mime =
+        format === 'json'
+          ? 'application/json;charset=utf-8'
+          : format === 'csv'
+            ? 'text/csv;charset=utf-8'
+            : 'text/plain;charset=utf-8';
+      triggerClientDownload(content, `prismqa-console-report-${stamp}.${ext}`, mime);
+      ctx.onNotify(`Exported ${mergedEntries.length} console log entries as ${ext.toUpperCase()} debugging report.`);
+    },
+    [],
+  );
 
   const clearAll = useCallback(async () => {
     setEntries([]);
@@ -350,10 +382,36 @@ export function useConsoleTerminal(deps: ConsoleTerminalControllerDeps): Console
         }
 
         case 'export': {
-          const fmt = args[0] === 'json' ? 'json' : 'text';
+          const rawFmt = (args[0] || 'json').toLowerCase();
+          if (rawFmt !== 'json' && rawFmt !== 'csv' && rawFmt !== 'text' && rawFmt !== 'txt') {
+            pushEntry({
+              kind: 'error',
+              level: 'error',
+              source: 'terminal',
+              text: 'Usage: :export [json|csv|text]',
+            });
+            return;
+          }
+          const fmt: TerminalExportFormat = rawFmt === 'txt' ? 'text' : rawFmt;
           setEntries((current) => {
-            exportTranscript(fmt, current);
+            const logItems: TerminalEntry[] = ctx.consoleLogs.map((log) => ({
+              id: log.id,
+              timestamp: log.timestamp,
+              kind: 'log',
+              level: log.level,
+              source: log.source,
+              text: log.detail ? `${log.message}\n${log.detail}` : log.message,
+            }));
+            const merged = [...logItems, ...current].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+            exportTranscript(fmt, merged);
             return current;
+          });
+          pushEntry({
+            kind: 'cli',
+            level: 'info',
+            source: 'terminal',
+            text: `Downloaded console debugging report (${fmt.toUpperCase()}).`,
+            meta: `export ${fmt}`,
           });
           return;
         }

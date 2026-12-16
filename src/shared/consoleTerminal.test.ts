@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   MAX_CONSOLE_EXPRESSION_LENGTH,
+  escapeCsvCell,
   formatCdpEvaluation,
   formatTerminalTranscript,
   getTerminalAutocompleteSuggestions,
@@ -159,6 +160,72 @@ test('getTerminalAutocompleteSuggestions and transcript formatting work across m
   assert.match(txt, /> \(terminal\) document\.title/);
   assert.match(txt, /< \(terminal\) \[string · 15ms\] "QA Storefront"/);
 
-  const parsedJson = JSON.parse(formatTerminalTranscript(sampleEntries, 'json')) as { count: number };
+  const parsedJson = JSON.parse(
+    formatTerminalTranscript(sampleEntries, 'json', {
+      activeUrl: 'http://127.0.0.1:3000/sandbox/shop',
+      profileName: 'Default QA Sandbox',
+    }),
+  ) as {
+    schemaVersion: string;
+    reportTitle: string;
+    count: number;
+    context: { activeUrl: string; profileName: string };
+    summary: { totalEntries: number; inputCount: number; resultCount: number; errorCount: number };
+  };
+  assert.equal(parsedJson.schemaVersion, '1.0');
+  assert.equal(parsedJson.reportTitle, 'PrismQA Console Terminal Debug Report');
   assert.equal(parsedJson.count, 2);
+  assert.equal(parsedJson.context.activeUrl, 'http://127.0.0.1:3000/sandbox/shop');
+  assert.equal(parsedJson.summary.totalEntries, 2);
+  assert.equal(parsedJson.summary.inputCount, 1);
+  assert.equal(parsedJson.summary.resultCount, 1);
+  assert.equal(parsedJson.summary.errorCount, 0);
+});
+
+test('formatTerminalTranscript (csv) outputs RFC 4180 CSV with quote/newline escaping and formula neutralization', () => {
+  assert.equal(escapeCsvCell('plain'), 'plain');
+  assert.equal(escapeCsvCell('has,comma'), '"has,comma"');
+  assert.equal(escapeCsvCell('say "hi"'), '"say ""hi"""');
+  assert.equal(escapeCsvCell('line1\nline2'), '"line1\nline2"');
+  assert.equal(escapeCsvCell('=CMD()'), "'=CMD()");
+  assert.equal(escapeCsvCell('+1+2'), "'+1+2");
+  assert.equal(escapeCsvCell('-10'), "'-10");
+  assert.equal(escapeCsvCell('@SUM(A1:A2)'), "'@SUM(A1:A2)");
+
+  const csv = formatTerminalTranscript(
+    [
+      {
+        id: 'term-1',
+        timestamp: '2026-12-15T18:00:00.000Z',
+        kind: 'result',
+        level: 'info',
+        source: 'terminal',
+        resultType: 'string',
+        durationMs: 12,
+        meta: 'string · 12ms',
+        text: 'Hello, "world"\nline 2',
+      },
+      {
+        id: 'term-2',
+        timestamp: '2026-12-15T18:00:01.000Z',
+        kind: 'error',
+        level: 'error',
+        source: 'browser',
+        meta: 'error · 4ms',
+        text: '=HYPERLINK("http://evil")',
+      },
+    ],
+    'csv',
+  );
+
+  const lines = csv.split('\r\n');
+  assert.equal(lines[0], 'id,timestamp,kind,level,source,resultType,durationMs,meta,text');
+  assert.equal(
+    lines[1],
+    'term-1,2026-12-15T18:00:00.000Z,result,info,terminal,string,12,string · 12ms,"Hello, ""world""\nline 2"',
+  );
+  assert.equal(
+    lines[2],
+    'term-2,2026-12-15T18:00:01.000Z,error,error,browser,,,error · 4ms,"\'=HYPERLINK(""http://evil"")"',
+  );
 });

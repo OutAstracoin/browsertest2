@@ -450,10 +450,11 @@ export function createDefaultLoadTestSuites(): LoadTestSuite[] {
       name: 'Sandbox Rate-Limit & Catalog Burst',
       config: {
         suiteName: 'Sandbox Rate-Limit & Catalog Burst',
-        concurrency: 8,
-        totalRequests: 40,
+        concurrency: 10,
+        totalRequests: 48,
+        rampUpSec: 4,
         timeoutMs: 5000,
-        delayBetweenRequestsMs: 0,
+        delayBetweenRequestsMs: 50,
         respectProfileHeaders: true,
         targets: [
           {

@@ -30,7 +30,7 @@ export const TERMINAL_CLI_COMMANDS: TerminalCliCommandSpec[] = [
   { name: 'profile', usage: ':profile', description: 'Show active browser profile settings, UA, viewport, and proxy route' },
   { name: 'profiles', usage: ':profiles', description: 'List all configured browser profiles in the encrypted vault' },
   { name: 'eval', usage: ':eval <js>', description: 'Evaluate a JavaScript expression in the active Chromium page' },
-  { name: 'export', usage: ':export [text|json]', description: 'Download the current console terminal transcript' },
+  { name: 'export', usage: ':export [json|csv|text]', description: 'Download console terminal logs as JSON, CSV, or text debugging report' },
   { name: 'clear', usage: ':clear', description: 'Clear console terminal output and log buffers', aliases: ['cls'] },
 ];
 
@@ -373,17 +373,113 @@ export function getTerminalAutocompleteSuggestions(input: string, mode: Terminal
   );
 }
 
-export function formatTerminalTranscript(entries: TerminalEntry[], format: 'text' | 'json' = 'text'): string {
+export type TerminalExportFormat = 'json' | 'csv' | 'text';
+
+export interface TerminalReportContext {
+  activeUrl?: string;
+  profileName?: string;
+  profileId?: string;
+  environment?: string;
+  viewport?: string;
+  dpr?: number;
+  proxyPort?: number;
+  filter?: string;
+  searchQuery?: string;
+}
+
+const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+export function escapeCsvCell(raw: string | number | undefined | null): string {
+  if (raw === undefined || raw === null) return '';
+  let str = String(raw);
+  // Neutralize potential spreadsheet formula execution while keeping text readable
+  if (CSV_FORMULA_PREFIX_RE.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildTerminalReportSummary(entries: TerminalEntry[]) {
+  let inputCount = 0;
+  let resultCount = 0;
+  let cliCount = 0;
+  let infoCount = 0;
+  let warnCount = 0;
+  let errorCount = 0;
+
+  for (const e of entries) {
+    if (e.kind === 'input') inputCount += 1;
+    else if (e.kind === 'result') resultCount += 1;
+    else if (e.kind === 'cli') cliCount += 1;
+
+    if (e.kind === 'error' || e.level === 'error') errorCount += 1;
+    else if (e.level === 'warn') warnCount += 1;
+    else infoCount += 1;
+  }
+
+  return {
+    totalEntries: entries.length,
+    inputCount,
+    resultCount,
+    cliCount,
+    infoCount,
+    warnCount,
+    errorCount,
+  };
+}
+
+export function formatTerminalTranscript(
+  entries: TerminalEntry[],
+  format: TerminalExportFormat = 'text',
+  context?: TerminalReportContext,
+): string {
   if (format === 'json') {
     return JSON.stringify(
       {
+        schemaVersion: '1.0',
+        reportTitle: 'PrismQA Console Terminal Debug Report',
         exportedAt: new Date().toISOString(),
+        ...(context ? { context } : {}),
+        summary: buildTerminalReportSummary(entries),
         count: entries.length,
         entries,
       },
       null,
       2,
     );
+  }
+
+  if (format === 'csv') {
+    const header = [
+      'id',
+      'timestamp',
+      'kind',
+      'level',
+      'source',
+      'resultType',
+      'durationMs',
+      'meta',
+      'text',
+    ].join(',');
+
+    const rows = entries.map((entry) =>
+      [
+        escapeCsvCell(entry.id),
+        escapeCsvCell(entry.timestamp),
+        escapeCsvCell(entry.kind),
+        escapeCsvCell(entry.level),
+        escapeCsvCell(entry.source),
+        escapeCsvCell(entry.resultType ?? ''),
+        escapeCsvCell(entry.durationMs ?? ''),
+        escapeCsvCell(entry.meta ?? ''),
+        escapeCsvCell(entry.text),
+      ].join(','),
+    );
+
+    return [header, ...rows].join('\r\n');
   }
 
   return entries
