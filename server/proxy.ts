@@ -1,8 +1,13 @@
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
+import type http2 from 'node:http2';
 import https from 'node:https';
 import net from 'node:net';
-import tls from 'node:tls';
+import {
+  applyRequestMatchReplace,
+  applyResponseMatchReplace,
+  matchesRuleUrlScope,
+} from '../src/shared/matchReplace';
 import {
   clampMockDelayMs,
   clampMockStatusCode,
@@ -12,49 +17,53 @@ import {
 } from '../src/shared/mockRules';
 import { redactAuthorizationHeaders } from '../src/shared/oauth';
 import { applyPluginNetworkRules, validateUpstreamProxy } from '../src/shared/rules';
-import { buildNodeTlsOptions, getActiveCertificatePins } from '../src/shared/tls';
+import type {
+  BrowserProfile,
+  MatchReplaceRule,
+  MockRule,
+  NetworkLogEntry,
+  OAuthTokenEntry,
+  PluginDefinition,
+  ProxyHeaderRule,
+  ProxyMitmConfig,
+} from '../src/shared/types';
+import {
+  relayWebSocketUpgrade,
+  startMitmConnectSession,
+  type MitmHttpForwardContext,
+} from './proxyMitm';
 import {
   buildProxyTargetRoute,
   evaluateProxyHttpPolicies,
   parseProxyRequestUrl,
   sanitizeHttpHeaders,
 } from './proxyRequestPipeline';
-import { createPinnedCheckServerIdentity } from './tlsPinning';
+import {
+  createUpstreamTlsSetup,
+  decodeCompressedBody,
+  parseConnectTarget,
+  sanitizeHttp2ResponseHeaders,
+  stripBodyLengthHeaders,
+  stripHttp2PseudoHeaders,
+} from './proxyTransport';
+import type { LocalCertificateAuthority } from './tlsCa';
 import { formatUpstreamProxyRouteLabel, openUpstreamProxyTunnel } from './upstreamProxy';
-import type {
-  BrowserProfile,
-  MockRule,
-  NetworkLogEntry,
-  OAuthTokenEntry,
-  PluginDefinition,
-  ProxyHeaderRule,
-} from '../src/shared/types';
+
+export { parseConnectTarget } from './proxyTransport';
+export { probeUpstreamProxyProtocol as testUpstreamProxyConnectivity } from './upstreamProxy';
 
 let requestCounter = 0;
 
 const MAX_FORWARD_BODY_BYTES = 5 * 1024 * 1024;
 const MAX_SNIPPET_CAPTURE_BYTES = 8192;
+const MAX_REWRITE_RESPONSE_BYTES = 1024 * 1024;
 
-export function parseConnectTarget(rawTarget: string): { host: string; port: number } | null {
-  const trimmed = rawTarget.trim();
-  if (!trimmed) return null;
-
-  // Handle IPv6 bracketed literals like [::1]:443
-  if (trimmed.startsWith('[')) {
-    const closeIdx = trimmed.indexOf(']');
-    if (closeIdx === -1) return null;
-    const host = trimmed.slice(1, closeIdx);
-    const rest = trimmed.slice(closeIdx + 1);
-    const port = rest.startsWith(':') ? Number(rest.slice(1)) : 443;
-    if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null;
-    return { host, port };
-  }
-
-  const lastColon = trimmed.lastIndexOf(':');
-  const host = lastColon === -1 ? trimmed : trimmed.slice(0, lastColon);
-  const port = lastColon === -1 ? 443 : Number(trimmed.slice(lastColon + 1));
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return { host, port };
+export interface MiddlemanProxyOptions {
+  ca?: LocalCertificateAuthority;
+  getMatchReplaceRules?: () => MatchReplaceRule[];
+  getMitmConfig?: () => ProxyMitmConfig;
+  /** Optional custom CA bundle for testing upstream local HTTPS targets without disabling verification. */
+  upstreamCaPem?: string;
 }
 
 export class MiddlemanProxyServer extends EventEmitter {
@@ -66,6 +75,10 @@ export class MiddlemanProxyServer extends EventEmitter {
   private getOAuthTokens: () => OAuthTokenEntry[];
   private getMockRules: () => MockRule[];
   private getProxyHeaderRules: () => ProxyHeaderRule[];
+  private getMatchReplaceRules: () => MatchReplaceRule[];
+  private getMitmConfig: () => ProxyMitmConfig;
+  private ca?: LocalCertificateAuthority;
+  private upstreamCaPem?: string;
 
   constructor(
     getProfile: () => BrowserProfile | null,
@@ -73,6 +86,7 @@ export class MiddlemanProxyServer extends EventEmitter {
     getOAuthTokens: () => OAuthTokenEntry[] = () => [],
     getMockRules: () => MockRule[] = () => [],
     getProxyHeaderRules: () => ProxyHeaderRule[] = () => [],
+    options: MiddlemanProxyOptions = {},
   ) {
     super();
     this.getProfile = getProfile;
@@ -80,14 +94,28 @@ export class MiddlemanProxyServer extends EventEmitter {
     this.getOAuthTokens = getOAuthTokens;
     this.getMockRules = getMockRules;
     this.getProxyHeaderRules = getProxyHeaderRules;
+    this.getMatchReplaceRules = options.getMatchReplaceRules || (() => []);
+    this.getMitmConfig =
+      options.getMitmConfig ||
+      (() => ({ mitmEnabled: false, http2Enabled: true, wsProxyEnabled: true }));
+    this.ca = options.ca;
+    this.upstreamCaPem = options.upstreamCaPem;
+  }
+
+  private emitTrafficAsync(entry: NetworkLogEntry): void {
+    // Stream request/response telemetry asynchronously so storage & plugins never block the data plane.
+    setImmediate(() => {
+      this.emit('traffic', entry);
+    });
   }
 
   public async start(): Promise<number> {
     if (this.server && this.port > 0) return this.port;
 
     this.server = http.createServer((req, res) => {
-      this.handleHttpRequest(req, res);
+      this.handleHttpRequest(req, res, { protocol: 'http/1.1', mitmInspected: false });
     });
+
     this.server.on('connection', (socket) => {
       this.clients.add(socket);
       socket.once('close', () => this.clients.delete(socket));
@@ -95,6 +123,16 @@ export class MiddlemanProxyServer extends EventEmitter {
 
     this.server.on('connect', (req, clientSocket, head) => {
       this.handleConnectTunnel(req, clientSocket as net.Socket, head);
+    });
+
+    this.server.on('upgrade', (req, clientSocket, head) => {
+      relayWebSocketUpgrade(req, clientSocket as net.Socket, head, {
+        id: `ws-${++requestCounter}`,
+        isTls: false,
+        wsProxyEnabled: this.getMitmConfig().wsProxyEnabled,
+        upstreamCaPem: this.upstreamCaPem,
+        emitTraffic: (entry) => this.emitTrafficAsync(entry),
+      });
     });
 
     this.server.on('clientError', (_err, socket) => {
@@ -122,24 +160,33 @@ export class MiddlemanProxyServer extends EventEmitter {
   }
 
   public disconnectClients(): void {
-    // CONNECT sockets are detached from HTTP's normal keep-alive tracking.
     for (const socket of this.clients) socket.destroy();
   }
 
   public async stop(): Promise<void> {
     if (!this.server) return;
     this.disconnectClients();
-    await new Promise<void>((resolve) => {
-      this.server!.close(() => resolve());
-    });
+    await new Promise<void>((resolve) => this.server!.close(() => resolve()));
     this.server = null;
     this.port = 0;
   }
 
-  private handleHttpRequest(clientReq: http.IncomingMessage, clientRes: http.ServerResponse): void {
+  private hasActiveResponseBodyRewrite(url: string, rules: MatchReplaceRule[]): boolean {
+    return rules.some(
+      (r) => r.enabled && r.target === 'response-body' && matchesRuleUrlScope(url, r.urlPattern),
+    );
+  }
+
+  private handleHttpRequest(
+    clientReq: http.IncomingMessage,
+    clientRes: http.ServerResponse,
+    ctx: MitmHttpForwardContext,
+  ): void {
     const startMs = Date.now();
     const id = `px-${++requestCounter}`;
-    const parsedUrl = parseProxyRequestUrl(clientReq.url || '/', clientReq.headers.host);
+    const parsedUrl = ctx.overrideUrl
+      ? parseProxyRequestUrl(ctx.overrideUrl)
+      : parseProxyRequestUrl(clientReq.url || '/', clientReq.headers.host);
     if (!parsedUrl) {
       clientRes.writeHead(400, { 'Content-Type': 'text/plain' });
       clientRes.end('Malformed proxy request URL');
@@ -152,9 +199,14 @@ export class MiddlemanProxyServer extends EventEmitter {
       return;
     }
 
+    const normalizedIncomingHeaders =
+      ctx.protocol === 'h2'
+        ? stripHttp2PseudoHeaders(clientReq.headers as http2.IncomingHttpHeaders)
+        : clientReq.headers;
+
     const policy = evaluateProxyHttpPolicies({
       targetUrl: parsedUrl.toString(),
-      incomingHeaders: clientReq.headers,
+      incomingHeaders: normalizedIncomingHeaders,
       profile,
       plugins: this.getPlugins(),
       oauthTokens: this.getOAuthTokens(),
@@ -162,11 +214,10 @@ export class MiddlemanProxyServer extends EventEmitter {
     });
 
     if (policy.blocked) {
-      const durationMs = Date.now() - startMs;
-      clientRes.writeHead(403, { 'Content-Type': 'application/json', 'X-Prism-Blocked': 'true' });
       const body = JSON.stringify({ error: 'Request blocked by PrismQA plugin rule', url: parsedUrl.toString() });
+      clientRes.writeHead(403, { 'Content-Type': 'application/json', 'X-Prism-Blocked': 'true' });
       clientRes.end(body);
-      this.emit('traffic', {
+      this.emitTrafficAsync({
         id,
         timestamp: new Date().toISOString(),
         method: clientReq.method || 'GET',
@@ -175,17 +226,19 @@ export class MiddlemanProxyServer extends EventEmitter {
         path: parsedUrl.pathname + parsedUrl.search,
         status: 403,
         statusText: 'Blocked by Plugin',
+        protocol: ctx.protocol,
+        mitmInspected: ctx.mitmInspected,
         type: 'http',
         source: 'proxy',
         route: 'Middleman Blocked',
-        durationMs,
+        durationMs: Date.now() - startMs,
         sizeBytes: Buffer.byteLength(body),
         requestHeaders: policy.redactedHeaders,
         responseHeaders: { 'content-type': 'application/json', 'x-prism-blocked': 'true' },
         responseBodySnippet: body,
         blocked: true,
         pluginTags: policy.tags,
-      } satisfies NetworkLogEntry);
+      });
       return;
     }
 
@@ -219,303 +272,402 @@ export class MiddlemanProxyServer extends EventEmitter {
         return;
       }
 
-      const reqBody = reqBodyChunks.length > 0 ? Buffer.concat(reqBodyChunks) : Buffer.alloc(0);
-      const reqBodySnippet = reqBody.length > 0 ? reqBody.subarray(0, 2048).toString('utf8').slice(0, 2000) : undefined;
+      this.forwardBufferedHttpRequest({
+        id,
+        startMs,
+        clientReq,
+        clientRes,
+        parsedUrl,
+        profile,
+        policy,
+        rawReqBodyBuf: reqBodyChunks.length > 0 ? Buffer.concat(reqBodyChunks) : Buffer.alloc(0),
+        ctx,
+      });
+    });
+  }
 
-      // Evaluate enabled Mock Rules before forwarding upstream
-      const matchedMock = matchMockRule(
-        parsedUrl.toString(),
-        clientReq.method || 'GET',
-        this.getMockRules(),
-      );
-      if (matchedMock) {
-        const delayMs = clampMockDelayMs(matchedMock.delayMs);
-        const fulfillMock = () => {
-          if (clientRes.writableEnded || clientRes.destroyed) return;
-          const statusCode = clampMockStatusCode(matchedMock.statusCode);
-          const mockHeaders = normalizeMockResponseHeaders(matchedMock.responseHeaders);
-          if (policy.tags.length > 0) {
-            mockHeaders['x-prism-tags'] = policy.tags.join(', ');
+  private forwardBufferedHttpRequest(params: {
+    id: string;
+    startMs: number;
+    clientReq: http.IncomingMessage;
+    clientRes: http.ServerResponse;
+    parsedUrl: URL;
+    profile: BrowserProfile;
+    policy: ReturnType<typeof evaluateProxyHttpPolicies>;
+    rawReqBodyBuf: Buffer;
+    ctx: MitmHttpForwardContext;
+  }): void {
+    const { id, startMs, clientReq, clientRes, parsedUrl, profile, policy, rawReqBodyBuf, ctx } = params;
+    const mrRules = this.getMatchReplaceRules();
+
+    const rawBodyText = rawReqBodyBuf.length > 0 ? rawReqBodyBuf.toString('utf8') : '';
+    const mrReqResult = applyRequestMatchReplace(
+      { url: parsedUrl.toString(), headers: policy.forwardHeaders, body: rawBodyText },
+      mrRules,
+    );
+
+    let effectiveUrl = parsedUrl;
+    if (mrReqResult.url !== parsedUrl.toString()) {
+      try {
+        effectiveUrl = new URL(mrReqResult.url);
+      } catch {
+        effectiveUrl = parsedUrl;
+      }
+    }
+
+    const reqBody =
+      mrReqResult.body !== rawBodyText ? Buffer.from(mrReqResult.body, 'utf8') : rawReqBodyBuf;
+    const reqBodySnippet =
+      reqBody.length > 0 ? reqBody.subarray(0, 2048).toString('utf8').slice(0, 2000) : undefined;
+    const mrTags = mrReqResult.appliedRules.map((name) => `M&R:${name}`);
+
+    // Evaluate enabled Mock Rules before forwarding upstream
+    const matchedMock = matchMockRule(
+      effectiveUrl.toString(),
+      clientReq.method || 'GET',
+      this.getMockRules(),
+    );
+    if (matchedMock) {
+      this.fulfillMockResponse({
+        id,
+        startMs,
+        clientReq,
+        clientRes,
+        effectiveUrl,
+        matchedMock,
+        mrRules,
+        mrReqResult,
+        mrTags,
+        policy,
+        reqBodySnippet,
+        ctx,
+      });
+      return;
+    }
+
+    const upstream = profile.upstreamProxy;
+    if (!validateUpstreamProxy(upstream).valid) {
+      clientRes.writeHead(502).end('Invalid upstream proxy settings. Check the active profile.');
+      return;
+    }
+
+    const routePlan = buildProxyTargetRoute(effectiveUrl, upstream);
+    const forwardHeaders: Record<string, string> = { ...mrReqResult.headers };
+    const shouldBufferForBodyRewrite = this.hasActiveResponseBodyRewrite(effectiveUrl.toString(), mrRules);
+    if (shouldBufferForBodyRewrite) {
+      for (const k of Object.keys(forwardHeaders)) {
+        if (k.toLowerCase() === 'accept-encoding') delete forwardHeaders[k];
+      }
+    }
+    if (routePlan.proxyAuthorization) {
+      forwardHeaders['proxy-authorization'] = routePlan.proxyAuthorization;
+    }
+
+    const safeLoggedHeaders = redactAuthorizationHeaders(forwardHeaders, policy.matchedOAuthHeaderName);
+
+    const emitUpstreamError = (err: Error, pinTags: string[] = []) => {
+      if (!clientRes.headersSent && !clientRes.destroyed) {
+        clientRes.writeHead(502, { 'Content-Type': 'application/json' });
+        clientRes.end(JSON.stringify({ error: `Proxy upstream error: ${err.message}` }));
+      }
+      this.emitTrafficAsync({
+        id,
+        timestamp: new Date().toISOString(),
+        method: clientReq.method || 'GET',
+        url: effectiveUrl.toString(),
+        host: effectiveUrl.host,
+        path: routePlan.destPath,
+        status: 502,
+        statusText: 'Bad Gateway',
+        protocol: ctx.protocol,
+        mitmInspected: ctx.mitmInspected,
+        type: 'http',
+        source: 'proxy',
+        route: `${ctx.mitmInspected ? 'Middleman MITM' : routePlan.routeBase} (Failed)`,
+        durationMs: Date.now() - startMs,
+        sizeBytes: 0,
+        requestHeaders: safeLoggedHeaders,
+        responseHeaders: {},
+        responseBodySnippet: err.message,
+        pluginTags: [...policy.tags, ...mrTags, ...pinTags],
+      });
+    };
+
+    const dispatchUpstreamRequest = (tunnelSocket?: net.Socket) => {
+      const tlsSetup = createUpstreamTlsSetup({
+        isHttpsTarget: routePlan.isHttpsTarget,
+        useUpstream: routePlan.useUpstream,
+        useTunnelForHttp: routePlan.useTunnelForHttp,
+        upstreamProtocol: routePlan.upstreamProtocol,
+        destHostname: routePlan.destHostname,
+        targetHostname: routePlan.targetHostname,
+        tlsFingerprint: profile.tlsFingerprint,
+        upstreamCaPem: this.upstreamCaPem,
+        tunnelSocket,
+      });
+
+      const transport = tlsSetup.useHttpsTransport ? https : http;
+      const reqOptions: http.RequestOptions = {
+        hostname: routePlan.targetHostname,
+        port: routePlan.targetPort,
+        method: clientReq.method,
+        path: routePlan.requestPath,
+        headers: forwardHeaders,
+        ...tlsSetup.connectionOption,
+      };
+
+      const upstreamReq = transport.request(reqOptions, (upstreamRes) => {
+        const rawRespHeaders = sanitizeHttpHeaders(upstreamRes.headers);
+        const contentType = rawRespHeaders['content-type'] || '';
+        const isText = /json|text|javascript|xml|html|css|svg/i.test(contentType);
+        const bufferEntireBody = shouldBufferForBodyRewrite && isText;
+
+        const initialMrHeaderRes = bufferEntireBody
+          ? null
+          : applyResponseMatchReplace(
+              { url: effectiveUrl.toString(), headers: rawRespHeaders, body: '', isTextBody: false },
+              mrRules,
+            );
+
+        const streamedHeaders = initialMrHeaderRes ? initialMrHeaderRes.headers : rawRespHeaders;
+        const initialTags = [
+          ...policy.tags,
+          ...mrTags,
+          ...(initialMrHeaderRes ? initialMrHeaderRes.appliedRules.map((n) => `M&R:${n}`) : []),
+          ...tlsSetup.pinTags,
+        ];
+
+        if (!bufferEntireBody) {
+          const headersToSend =
+            ctx.protocol === 'h2' ? sanitizeHttp2ResponseHeaders(streamedHeaders) : streamedHeaders;
+          if (initialTags.length > 0) {
+            headersToSend['x-prism-tags'] = initialTags.join(', ');
           }
-          const bodyStr = matchedMock.responseBody ?? '';
-          const bodyBytes = Buffer.byteLength(bodyStr, 'utf8');
-          clientRes.writeHead(statusCode, mockHeaders);
-          clientRes.end(bodyStr);
+          if (!clientRes.writableEnded && !clientRes.destroyed) {
+            clientRes.writeHead(upstreamRes.statusCode || 200, headersToSend);
+          }
+        }
 
-          this.emit('traffic', {
+        const respChunks: Buffer[] = [];
+        let respCapturedBytes = 0;
+        let totalBytes = 0;
+
+        upstreamRes.on('data', (chunk: Buffer) => {
+          totalBytes += chunk.length;
+          const captureLimit = bufferEntireBody ? MAX_REWRITE_RESPONSE_BYTES : MAX_SNIPPET_CAPTURE_BYTES;
+          if (respCapturedBytes < captureLimit) {
+            const remaining = captureLimit - respCapturedBytes;
+            respChunks.push(chunk.length > remaining ? chunk.subarray(0, remaining) : chunk);
+            respCapturedBytes += Math.min(chunk.length, remaining);
+          }
+          if (!bufferEntireBody && !clientRes.writableEnded && !clientRes.destroyed) {
+            clientRes.write(chunk);
+          }
+        });
+
+        upstreamRes.on('error', () => {
+          tlsSetup.cleanup();
+          if (!clientRes.writableEnded) {
+            clientRes.end();
+          }
+        });
+
+        upstreamRes.on('end', () => {
+          tlsSetup.cleanup();
+          let finalHeaders = streamedHeaders;
+          let finalTags = initialTags;
+          let snippet = `[Binary ${totalBytes} bytes]`;
+
+          if (bufferEntireBody) {
+            const rawBuf = Buffer.concat(respChunks);
+            const decodedBody = decodeCompressedBody(rawBuf, rawRespHeaders['content-encoding']);
+            const mrResp = applyResponseMatchReplace(
+              { url: effectiveUrl.toString(), headers: rawRespHeaders, body: decodedBody, isTextBody: true },
+              mrRules,
+            );
+            finalHeaders = stripBodyLengthHeaders(mrResp.headers);
+            finalTags = [
+              ...policy.tags,
+              ...mrTags,
+              ...mrResp.appliedRules.map((n) => `M&R:${n}`),
+              ...tlsSetup.pinTags,
+            ];
+            if (finalTags.length > 0) {
+              finalHeaders['x-prism-tags'] = finalTags.join(', ');
+            }
+            const outBuf = mrResp.modified ? Buffer.from(mrResp.body, 'utf8') : rawBuf;
+            finalHeaders['content-length'] = String(outBuf.length);
+            totalBytes = outBuf.length;
+            snippet = mrResp.body.slice(0, 4000);
+            const outHeaders =
+              ctx.protocol === 'h2' ? sanitizeHttp2ResponseHeaders(finalHeaders) : finalHeaders;
+            if (!clientRes.writableEnded && !clientRes.destroyed) {
+              clientRes.writeHead(upstreamRes.statusCode || 200, outHeaders);
+              clientRes.end(outBuf);
+            }
+          } else {
+            if (!clientRes.writableEnded && !clientRes.destroyed) {
+              clientRes.end();
+            }
+            if (isText) {
+              const decoded = decodeCompressedBody(
+                Buffer.concat(respChunks),
+                rawRespHeaders['content-encoding'],
+              );
+              snippet = decoded.slice(0, 4000);
+            }
+          }
+
+          this.emitTrafficAsync({
             id,
             timestamp: new Date().toISOString(),
             method: clientReq.method || 'GET',
-            url: parsedUrl.toString(),
-            host: parsedUrl.host,
-            path: parsedUrl.pathname + parsedUrl.search,
-            status: statusCode,
-            statusText: getStatusTextForCode(statusCode),
+            url: effectiveUrl.toString(),
+            host: effectiveUrl.host,
+            path: routePlan.destPath,
+            status: upstreamRes.statusCode || 200,
+            statusText: upstreamRes.statusMessage || 'OK',
+            protocol: ctx.protocol,
+            mitmInspected: ctx.mitmInspected,
             type: 'http',
             source: 'proxy',
-            route: `Mock Rule · ${matchedMock.name}`,
+            route: ctx.mitmInspected ? `Middleman MITM (${ctx.protocol})` : routePlan.routeBase,
             durationMs: Date.now() - startMs,
-            sizeBytes: bodyBytes,
-            requestHeaders: policy.redactedHeaders,
-            responseHeaders: mockHeaders,
+            sizeBytes: totalBytes,
+            requestHeaders: safeLoggedHeaders,
+            responseHeaders: finalHeaders,
             requestBody: reqBodySnippet,
-            responseBodySnippet: bodyStr.slice(0, 4000),
-            pluginTags: [...policy.tags, `Mock:${matchedMock.name}`],
-          } satisfies NetworkLogEntry);
-        };
-        if (delayMs > 0) {
-          const timer = setTimeout(fulfillMock, delayMs);
-          clientRes.once('close', () => clearTimeout(timer));
-        } else {
-          fulfillMock();
-        }
-        return;
-      }
-
-      const upstream = profile.upstreamProxy;
-      if (!validateUpstreamProxy(upstream).valid) {
-        clientRes.writeHead(502).end('Invalid upstream proxy settings. Check the active profile.');
-        return;
-      }
-
-      const routePlan = buildProxyTargetRoute(parsedUrl, upstream);
-      const {
-        destHostname,
-        destPort,
-        destPath,
-        isHttpsTarget,
-        useUpstream,
-        upstreamProtocol,
-        useTunnelForHttp,
-        routeBase,
-        targetHostname,
-        targetPort,
-        requestPath,
-      } = routePlan;
-
-      const forwardHeaders: Record<string, string> = { ...policy.forwardHeaders };
-      if (routePlan.proxyAuthorization) {
-        forwardHeaders['proxy-authorization'] = routePlan.proxyAuthorization;
-      }
-
-      const safeLoggedHeaders = redactAuthorizationHeaders(forwardHeaders, policy.matchedOAuthHeaderName);
-      const tlsOpts = isHttpsTarget ? buildNodeTlsOptions(profile.tlsFingerprint) : null;
-      const activePins = isHttpsTarget ? getActiveCertificatePins(profile.tlsFingerprint) : [];
-      const pinTags: string[] = [];
-      const pinCheckIdentity =
-        activePins.length > 0
-          ? createPinnedCheckServerIdentity(activePins, (evaluation) => {
-              if (evaluation.status === 'matched') {
-                pinTags.push(`TLS-Pin:Matched(${evaluation.hostPattern})`);
-              } else if (evaluation.status === 'mismatch-report-only') {
-                pinTags.push(`TLS-Pin:ReportMismatch(${evaluation.hostPattern})`);
-              } else if (evaluation.status === 'mismatch-enforced') {
-                pinTags.push(`TLS-Pin:Blocked(${evaluation.hostPattern})`);
-              }
-            })
-          : undefined;
-
-      const emitUpstreamError = (err: Error) => {
-        if (!clientRes.headersSent && !clientRes.destroyed) {
-          clientRes.writeHead(502, { 'Content-Type': 'application/json' });
-          clientRes.end(JSON.stringify({ error: `Proxy upstream error: ${err.message}` }));
-        }
-        this.emit('traffic', {
-          id,
-          timestamp: new Date().toISOString(),
-          method: clientReq.method || 'GET',
-          url: parsedUrl.toString(),
-          host: parsedUrl.host,
-          path: destPath,
-          status: 502,
-          statusText: 'Bad Gateway',
-          type: 'http',
-          source: 'proxy',
-          route: `${routeBase} (Failed)`,
-          durationMs: Date.now() - startMs,
-          sizeBytes: 0,
-          requestHeaders: safeLoggedHeaders,
-          responseHeaders: {},
-          responseBodySnippet: err.message,
-          pluginTags: [...policy.tags, ...pinTags],
-        } satisfies NetworkLogEntry);
-      };
-
-      const dispatchUpstreamRequest = (tunnelSocket?: net.Socket) => {
-        const useHttpsTransport = useTunnelForHttp
-          ? isHttpsTarget
-          : useUpstream
-            ? upstreamProtocol === 'https'
-            : isHttpsTarget;
-
-        let customHttpsAgent: https.Agent | undefined;
-        let tunneledConnSocket: net.Socket | undefined;
-
-        if (tunnelSocket) {
-          if (isHttpsTarget) {
-            tunneledConnSocket = tls.connect({
-              socket: tunnelSocket,
-              servername: net.isIP(destHostname) ? undefined : destHostname,
-              rejectUnauthorized: true,
-              minVersion: tlsOpts?.minVersion,
-              maxVersion: tlsOpts?.maxVersion,
-              ciphers: tlsOpts?.ciphers,
-              ecdhCurve: tlsOpts?.ecdhCurve,
-              sigalgs: tlsOpts?.sigalgs,
-              ALPNProtocols: tlsOpts?.ALPNProtocols,
-              ...(pinCheckIdentity ? { checkServerIdentity: pinCheckIdentity } : {}),
-            });
-          } else {
-            tunneledConnSocket = tunnelSocket;
-          }
-        } else if (useHttpsTransport) {
-          const needsCustomAgent =
-            (!useUpstream && Boolean((tlsOpts && (tlsOpts.ciphers || tlsOpts.minVersion)) || activePins.length > 0)) ||
-            (useUpstream && upstreamProtocol === 'https');
-          if (needsCustomAgent) {
-            customHttpsAgent = new https.Agent({
-              keepAlive: false,
-              rejectUnauthorized: true,
-              ...(!useUpstream
-                ? {
-                    minVersion: tlsOpts?.minVersion,
-                    maxVersion: tlsOpts?.maxVersion,
-                    ciphers: tlsOpts?.ciphers,
-                    ecdhCurve: tlsOpts?.ecdhCurve,
-                    sigalgs: tlsOpts?.sigalgs,
-                    ALPNProtocols: tlsOpts?.ALPNProtocols,
-                    ...(pinCheckIdentity ? { checkServerIdentity: pinCheckIdentity } : {}),
-                  }
-                : { servername: net.isIP(targetHostname) ? '' : targetHostname }),
-            });
-          }
-        }
-
-        const cleanupAgent = () => {
-          if (customHttpsAgent) customHttpsAgent.destroy();
-          if (tunneledConnSocket && !tunneledConnSocket.destroyed) {
-            tunneledConnSocket.destroy();
-          }
-        };
-
-        const transport = useHttpsTransport ? https : http;
-        // Node creates a fresh agent for agent: false, bypassing the tunnel's createConnection.
-        const reqOptions: http.RequestOptions = {
-          hostname: targetHostname,
-          port: targetPort,
-          method: clientReq.method,
-          path: requestPath,
-          headers: forwardHeaders,
-          ...(tunneledConnSocket
-            ? { createConnection: () => tunneledConnSocket }
-            : customHttpsAgent
-              ? { agent: customHttpsAgent }
-              : {}),
-        };
-
-        const upstreamReq = transport.request(reqOptions, (upstreamRes) => {
-          const respHeaders = sanitizeHttpHeaders(upstreamRes.headers);
-          if (policy.tags.length > 0) {
-            respHeaders['x-prism-tags'] = policy.tags.join(', ');
-          }
-          if (!clientRes.writableEnded && !clientRes.destroyed) {
-            clientRes.writeHead(upstreamRes.statusCode || 200, respHeaders);
-          }
-
-          const respChunks: Buffer[] = [];
-          let respCapturedBytes = 0;
-          let totalBytes = 0;
-
-          upstreamRes.on('data', (chunk: Buffer) => {
-            totalBytes += chunk.length;
-            if (respCapturedBytes < MAX_SNIPPET_CAPTURE_BYTES) {
-              const remaining = MAX_SNIPPET_CAPTURE_BYTES - respCapturedBytes;
-              respChunks.push(chunk.length > remaining ? chunk.subarray(0, remaining) : chunk);
-              respCapturedBytes += Math.min(chunk.length, remaining);
-            }
-            if (!clientRes.writableEnded && !clientRes.destroyed) {
-              clientRes.write(chunk);
-            }
-          });
-
-          upstreamRes.on('error', () => {
-            cleanupAgent();
-            if (!clientRes.writableEnded) {
-              clientRes.end();
-            }
-          });
-
-          upstreamRes.on('end', () => {
-            cleanupAgent();
-            if (!clientRes.writableEnded && !clientRes.destroyed) {
-              clientRes.end();
-            }
-            const contentType = respHeaders['content-type'] || '';
-            const isText = /json|text|javascript|xml|html|css/i.test(contentType);
-            const snippet = isText
-              ? Buffer.concat(respChunks).toString('utf8').slice(0, 4000)
-              : `[Binary ${totalBytes} bytes]`;
-
-            this.emit('traffic', {
-              id,
-              timestamp: new Date().toISOString(),
-              method: clientReq.method || 'GET',
-              url: parsedUrl.toString(),
-              host: parsedUrl.host,
-              path: destPath,
-              status: upstreamRes.statusCode || 200,
-              statusText: upstreamRes.statusMessage || 'OK',
-              type: 'http',
-              source: 'proxy',
-              route: routeBase,
-              durationMs: Date.now() - startMs,
-              sizeBytes: totalBytes,
-              requestHeaders: safeLoggedHeaders,
-              responseHeaders: respHeaders,
-              requestBody: reqBodySnippet,
-              responseBodySnippet: snippet,
-              pluginTags: [...policy.tags, ...pinTags],
-            } satisfies NetworkLogEntry);
+            responseBodySnippet: snippet,
+            pluginTags: finalTags,
           });
         });
+      });
 
-        clientRes.once('close', () => {
-          if (!clientRes.writableEnded) {
-            upstreamReq.destroy();
-            cleanupAgent();
-          }
-        });
-
-        upstreamReq.on('error', (err) => {
-          cleanupAgent();
-          emitUpstreamError(err);
-        });
-
-        if (reqBody.length > 0) {
-          upstreamReq.write(reqBody);
+      clientRes.once('close', () => {
+        if (!clientRes.writableEnded) {
+          upstreamReq.destroy();
+          tlsSetup.cleanup();
         }
-        upstreamReq.end();
-      };
+      });
 
-      if (useTunnelForHttp) {
-        void openUpstreamProxyTunnel(upstream, destHostname, destPort)
-          .then(({ socket, leftover }) => {
-            if (clientRes.destroyed) {
-              socket.destroy();
-              return;
-            }
-            if (leftover.length > 0) {
-              socket.unshift(leftover);
-            }
-            dispatchUpstreamRequest(socket);
-          })
-          .catch((err) => {
-            emitUpstreamError(err instanceof Error ? err : new Error(String(err)));
-          });
-      } else {
-        dispatchUpstreamRequest();
+      upstreamReq.on('error', (err) => {
+        tlsSetup.cleanup();
+        emitUpstreamError(err, tlsSetup.pinTags);
+      });
+
+      if (reqBody.length > 0) {
+        upstreamReq.write(reqBody);
       }
-    });
+      upstreamReq.end();
+    };
+
+    if (routePlan.useTunnelForHttp) {
+      void openUpstreamProxyTunnel(upstream, routePlan.destHostname, routePlan.destPort)
+        .then(({ socket, leftover }) => {
+          if (clientRes.destroyed) {
+            socket.destroy();
+            return;
+          }
+          if (leftover.length > 0) {
+            socket.unshift(leftover);
+          }
+          dispatchUpstreamRequest(socket);
+        })
+        .catch((err) => {
+          emitUpstreamError(err instanceof Error ? err : new Error(String(err)));
+        });
+    } else {
+      dispatchUpstreamRequest();
+    }
+  }
+
+  private fulfillMockResponse(params: {
+    id: string;
+    startMs: number;
+    clientReq: http.IncomingMessage;
+    clientRes: http.ServerResponse;
+    effectiveUrl: URL;
+    matchedMock: MockRule;
+    mrRules: MatchReplaceRule[];
+    mrReqResult: ReturnType<typeof applyRequestMatchReplace>;
+    mrTags: string[];
+    policy: ReturnType<typeof evaluateProxyHttpPolicies>;
+    reqBodySnippet?: string;
+    ctx: MitmHttpForwardContext;
+  }): void {
+    const {
+      id,
+      startMs,
+      clientReq,
+      clientRes,
+      effectiveUrl,
+      matchedMock,
+      mrRules,
+      mrReqResult,
+      mrTags,
+      policy,
+      reqBodySnippet,
+      ctx,
+    } = params;
+
+    const delayMs = clampMockDelayMs(matchedMock.delayMs);
+    const fulfill = () => {
+      if (clientRes.writableEnded || clientRes.destroyed) return;
+      const statusCode = clampMockStatusCode(matchedMock.statusCode);
+      const mockHeaders = normalizeMockResponseHeaders(matchedMock.responseHeaders);
+      const mrMockResp = applyResponseMatchReplace(
+        {
+          url: effectiveUrl.toString(),
+          headers: mockHeaders,
+          body: matchedMock.responseBody ?? '',
+          isTextBody: true,
+        },
+        mrRules,
+      );
+      const allTags = [
+        ...policy.tags,
+        ...mrTags,
+        ...mrMockResp.appliedRules.map((n) => `M&R:${n}`),
+        `Mock:${matchedMock.name}`,
+      ];
+      if (allTags.length > 0) {
+        mrMockResp.headers['x-prism-tags'] = allTags.join(', ');
+      }
+      const bodyStr = mrMockResp.body;
+      const bodyBytes = Buffer.byteLength(bodyStr, 'utf8');
+      clientRes.writeHead(statusCode, mrMockResp.headers);
+      clientRes.end(bodyStr);
+
+      this.emitTrafficAsync({
+        id,
+        timestamp: new Date().toISOString(),
+        method: clientReq.method || 'GET',
+        url: effectiveUrl.toString(),
+        host: effectiveUrl.host,
+        path: effectiveUrl.pathname + effectiveUrl.search,
+        status: statusCode,
+        statusText: getStatusTextForCode(statusCode),
+        protocol: ctx.protocol,
+        mitmInspected: ctx.mitmInspected,
+        type: 'http',
+        source: 'proxy',
+        route: `Mock Rule · ${matchedMock.name}`,
+        durationMs: Date.now() - startMs,
+        sizeBytes: bodyBytes,
+        requestHeaders: redactAuthorizationHeaders(mrReqResult.headers, policy.matchedOAuthHeaderName),
+        responseHeaders: mrMockResp.headers,
+        requestBody: reqBodySnippet,
+        responseBodySnippet: bodyStr.slice(0, 4000),
+        pluginTags: allTags,
+      });
+    };
+
+    if (delayMs > 0) {
+      const timer = setTimeout(fulfill, delayMs);
+      clientRes.once('close', () => clearTimeout(timer));
+    } else {
+      fulfill();
+    }
   }
 
   private handleConnectTunnel(req: http.IncomingMessage, clientSocket: net.Socket, head: Buffer): void {
@@ -535,13 +687,12 @@ export class MiddlemanProxyServer extends EventEmitter {
       clientSocket.end('HTTP/1.1 423 Locked\r\nConnection: close\r\n\r\n');
       return;
     }
-    const plugins = this.getPlugins();
-    const ruleOutcome = applyPluginNetworkRules(`https://${target}`, {}, plugins);
+    const ruleOutcome = applyPluginNetworkRules(`https://${target}`, {}, this.getPlugins());
 
     if (ruleOutcome.blocked) {
       clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       clientSocket.destroy();
-      this.emit('traffic', {
+      this.emitTrafficAsync({
         id,
         timestamp: new Date().toISOString(),
         method: 'CONNECT',
@@ -550,6 +701,7 @@ export class MiddlemanProxyServer extends EventEmitter {
         path: '/',
         status: 403,
         statusText: 'Tunnel Blocked',
+        protocol: 'connect',
         type: 'connect',
         source: 'proxy',
         route: 'Middleman Blocked',
@@ -559,7 +711,37 @@ export class MiddlemanProxyServer extends EventEmitter {
         responseHeaders: {},
         blocked: true,
         pluginTags: ruleOutcome.tags,
-      } satisfies NetworkLogEntry);
+      });
+      return;
+    }
+
+    // Explicit opt-in HTTPS MITM interception using dynamic leaf TLS cert signed by Local Root CA
+    const mitmConfig = this.getMitmConfig();
+    if (mitmConfig.mitmEnabled && this.ca) {
+      startMitmConnectSession({
+        id,
+        startMs,
+        target,
+        targetHost,
+        targetPort,
+        req,
+        clientSocket,
+        head,
+        ca: this.ca,
+        mitmConfig,
+        pluginTags: ruleOutcome.tags,
+        onHttpRequest: (mitmReq, mitmRes, ctx) => this.handleHttpRequest(mitmReq, mitmRes, ctx),
+        onWebSocketUpgrade: (mitmReq, mitmSock, mitmHead, mitmTarget) =>
+          relayWebSocketUpgrade(mitmReq, mitmSock, mitmHead, {
+            id: `ws-${++requestCounter}`,
+            isTls: true,
+            mitmTarget,
+            wsProxyEnabled: this.getMitmConfig().wsProxyEnabled,
+            upstreamCaPem: this.upstreamCaPem,
+            emitTraffic: (entry) => this.emitTrafficAsync(entry),
+          }),
+        emitTraffic: (entry) => this.emitTrafficAsync(entry),
+      });
       return;
     }
 
@@ -578,7 +760,7 @@ export class MiddlemanProxyServer extends EventEmitter {
     const finalizeLog = (status: number, statusText: string) => {
       if (logged) return;
       logged = true;
-      this.emit('traffic', {
+      this.emitTrafficAsync({
         id,
         timestamp: new Date().toISOString(),
         method: 'CONNECT',
@@ -587,6 +769,7 @@ export class MiddlemanProxyServer extends EventEmitter {
         path: '/',
         status,
         statusText,
+        protocol: 'connect',
         type: 'connect',
         source: 'proxy',
         route: routeLabel,
@@ -595,7 +778,7 @@ export class MiddlemanProxyServer extends EventEmitter {
         requestHeaders: redactAuthorizationHeaders(sanitizeHttpHeaders(req.headers)),
         responseHeaders: { 'proxy-agent': 'PrismQA-Middleman' },
         pluginTags: ruleOutcome.tags,
-      } satisfies NetworkLogEntry);
+      });
     };
 
     const bindTunnel = (serverSocket: net.Socket, leftover?: Buffer) => {
@@ -666,5 +849,3 @@ export class MiddlemanProxyServer extends EventEmitter {
     });
   }
 }
-
-export { probeUpstreamProxyProtocol as testUpstreamProxyConnectivity } from './upstreamProxy';

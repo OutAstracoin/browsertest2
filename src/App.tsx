@@ -93,6 +93,8 @@ export default function App() {
           onToggleOfflineMode={() => void wb.handleChangeThrottling(toggleOfflineThrottling(wb.activeProfile))}
           networkCount={wb.networkLogs.length}
           consoleCount={wb.consoleLogs.length + wb.terminal.entries.filter((e) => e.kind === 'input').length}
+          matchReplaceCount={wb.matchReplaceRules.filter((r) => r.enabled).length}
+          bchecksCount={wb.bcheckScripts.filter((s) => s.enabled).length}
           mockRulesCount={wb.mockRules.filter((r) => r.enabled).length}
           graphqlCount={wb.graphqlOperations.length}
           wsFramesCount={wb.wsFrames.length}

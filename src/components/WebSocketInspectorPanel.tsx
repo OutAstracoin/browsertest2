@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Binary, Copy, FileCode2, Radio, Search, Trash2 } from 'lucide-react';
 import type { WebSocketConnectionInfo, WebSocketFrameEntry } from '../shared/types';
 import { decodeWebSocketBinaryBase64, formatWebSocketTextPayload } from '../shared/websocket';
+import { copyTextToClipboard } from '../utils/clipboard';
 
 interface WebSocketInspectorPanelProps {
   compact?: boolean;
@@ -59,12 +60,8 @@ export const WebSocketInspectorPanel: React.FC<WebSocketInspectorPanelProps> = (
   }, [selectedFrame]);
 
   const handleCopyPayload = async (content: string) => {
-    try {
-      await navigator.clipboard.writeText(content);
-      onNotify('Copied WebSocket frame payload.');
-    } catch {
-      onNotify('Copy unavailable in this context.');
-    }
+    const ok = await copyTextToClipboard(content);
+    onNotify(ok ? 'Copied WebSocket frame payload.' : 'Copy unavailable in this context.');
   };
 
   return (

@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { WorkbenchTab } from '../components/TopBar';
 import { workbenchApi, type BrowserActionKind } from '../services/workbenchApi';
+import { createDefaultBCheckScripts } from '../shared/bchecks';
 import {
   createDefaultCustomDevicePresets,
   createDefaultExtensions,
   createDefaultInterceptorConfig,
   createDefaultLoadTestSuites,
+  createDefaultMatchReplaceRules,
   createDefaultMockRules,
   createDefaultOAuthTokens,
   createDefaultProxyHeaderRules,
+  createDefaultProxyMitmConfig,
   createDefaultScrapeConfig,
   createDefaultScriptMonitorConfig,
   createInitialWorkspaceSnapshot,
@@ -287,6 +290,9 @@ export function useWorkbenchState() {
   const oauthTokens = workspace.oauthTokens || createDefaultOAuthTokens();
   const mockRules = workspace.mockRules || createDefaultMockRules();
   const proxyHeaderRules = workspace.proxyHeaderRules || createDefaultProxyHeaderRules();
+  const matchReplaceRules = workspace.matchReplaceRules || createDefaultMatchReplaceRules();
+  const bcheckScripts = workspace.bcheckScripts || createDefaultBCheckScripts();
+  const proxyMitmConfig = workspace.proxyMitmConfig || createDefaultProxyMitmConfig();
   const customDevicePresets = workspace.customDevicePresets || createDefaultCustomDevicePresets();
   const graphqlOperations = useMemo(() => extractGraphQLTraffic(networkLogs), [networkLogs]);
   const securityFindingsCount = useMemo(
@@ -631,6 +637,9 @@ export function useWorkbenchState() {
     oauthTokens,
     mockRules,
     proxyHeaderRules,
+    matchReplaceRules,
+    bcheckScripts,
+    proxyMitmConfig,
     customDevicePresets,
     graphqlOperations,
     securityFindingsCount,

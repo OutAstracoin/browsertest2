@@ -1,7 +1,9 @@
+import type { BCheckHttpMessage, BCheckRunResult, BCheckValidationResult } from '../shared/bchecks';
 import type { CustomDevicePresetInput } from '../shared/devices';
 import type { PROXY_CHECK_CONSENT } from '../shared/rules';
 import type {
   AutomationSuite,
+  BCheckScript,
   BrowserProfile,
   BrowserRuntimeStatus,
   ChromiumExtension,
@@ -17,10 +19,17 @@ import type {
   LoadTestRunSummary,
   LoadTestSuite,
   MacroStep,
+  MatchReplaceRule,
   MockRule,
   OAuthTokenEntry,
   PluginDefinition,
+  ProjectDbAnnotation,
+  ProjectDbSearchResult,
+  ProjectDbStats,
+  ProjectSiteMapNode,
+  ProxyCaInfo,
   ProxyHeaderRule,
+  ProxyMitmConfig,
   ProxyTestResult,
   RequestInterceptorConfig,
   ScrapeConfig,
@@ -263,6 +272,86 @@ export const workbenchApi = {
   exportWorkspace: (passphrase?: string) => postJson<ExportBundle>('/api/export', { passphrase }),
   importWorkspace: (bundle: unknown, passphrase?: string) =>
     postJson<{ workspace: WorkspaceSnapshot }>('/api/import', { bundle, passphrase }),
+
+  // Match & Replace Rules
+  saveMatchReplaceRule: (rule: Partial<MatchReplaceRule>) =>
+    postJson<{ workspace: WorkspaceSnapshot; rule: MatchReplaceRule }>('/api/match-replace', rule),
+  deleteMatchReplaceRule: (id: string) =>
+    deleteJson<{ workspace: WorkspaceSnapshot }>(`/api/match-replace/${encodeURIComponent(id)}`),
+  bulkMatchReplaceRules: (action: 'enable-all' | 'disable-all' | 'clear') =>
+    postJson<{ workspace: WorkspaceSnapshot }>('/api/match-replace/bulk', { action }),
+
+  // BChecks Editor & Passive Runner
+  saveBCheckScript: (script: Partial<BCheckScript>) =>
+    postJson<{ workspace: WorkspaceSnapshot; script: BCheckScript; validation: BCheckValidationResult }>(
+      '/api/bchecks',
+      script,
+    ),
+  deleteBCheckScript: (id: string) =>
+    deleteJson<{ workspace: WorkspaceSnapshot }>(`/api/bchecks/${encodeURIComponent(id)}`),
+  validateBCheckScript: (script: string) =>
+    postJson<BCheckValidationResult>('/api/bchecks/validate', { script }),
+  runBCheckScript: (params: {
+    script: string;
+    mode: 'traffic' | 'fixture';
+    fixture?: Partial<BCheckHttpMessage>;
+  }) => postJson<BCheckRunResult>('/api/bchecks/run', params),
+
+  // Interception Proxy CA & MITM Config
+  fetchProxyCaInfo: () => apiJson<ProxyCaInfo>('/api/proxy/ca-info'),
+  updateProxyMitmConfig: (cfg: ProxyMitmConfig) =>
+    postJson<{ workspace: WorkspaceSnapshot; mitmConfig: ProxyMitmConfig; caInfo: ProxyCaInfo }>(
+      '/api/proxy/mitm-config',
+      cfg,
+    ),
+  probeLeafCert: (hostname: string) =>
+    postJson<{
+      hostname: string;
+      fingerprintSha256: string;
+      validTo: string;
+      issuedAt: number;
+      cachedLeafHosts: string[];
+    }>('/api/proxy/ca/probe-leaf', { hostname }),
+
+  // Portable Project SQLite DB & FTS5 Indexing
+  fetchProjectDbStats: () => apiJson<ProjectDbStats>('/api/project-db/stats'),
+  searchProjectDb: (params: {
+    q?: string;
+    method?: string;
+    statusGroup?: string;
+    host?: string;
+    protocol?: string;
+    annotatedOnly?: boolean;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.method && params.method !== 'ALL') sp.set('method', params.method);
+    if (params.statusGroup && params.statusGroup !== 'ALL') sp.set('statusGroup', params.statusGroup);
+    if (params.host) sp.set('host', params.host);
+    if (params.protocol && params.protocol !== 'ALL') sp.set('protocol', params.protocol);
+    if (params.annotatedOnly) sp.set('annotatedOnly', '1');
+    if (params.limit) sp.set('limit', String(params.limit));
+    if (params.offset) sp.set('offset', String(params.offset));
+    return apiJson<ProjectDbSearchResult>(`/api/project-db/search?${sp.toString()}`);
+  },
+  fetchProjectSiteMap: (host = '') => {
+    const sp = new URLSearchParams();
+    if (host) sp.set('host', host);
+    return apiJson<{ nodes: ProjectSiteMapNode[] }>(`/api/project-db/sitemap?${sp.toString()}`);
+  },
+  fetchProjectAnnotations: () => apiJson<{ annotations: ProjectDbAnnotation[] }>('/api/project-db/annotations'),
+  saveProjectAnnotation: (input: {
+    targetType: 'http' | 'ws' | 'sitemap';
+    targetId: string;
+    label: string;
+    color?: ProjectDbAnnotation['color'];
+    note?: string;
+  }) => postJson<{ annotation: ProjectDbAnnotation; stats: ProjectDbStats }>('/api/project-db/annotations', input),
+  deleteProjectAnnotation: (id: string) =>
+    deleteJson<{ ok: boolean; stats: ProjectDbStats }>(`/api/project-db/annotations/${encodeURIComponent(id)}`),
+  clearProjectDb: () => postJson<{ ok: boolean; stats: ProjectDbStats }>('/api/project-db/clear'),
 
   // Sandbox Diagnostic Endpoints
   resetSandboxRateLimiter: () => postJson<{ ok: boolean }>('/api/sandbox/rate-limited?reset=1'),

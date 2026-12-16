@@ -52,6 +52,10 @@ export interface WorkbenchEventBridgeDeps {
   fuzzRunner: EventEmitter;
   recorder: { pushFrameBase64(base64: string): void };
   scrapeLogger: EventBridgeScrapeLogger;
+  projectDb?: {
+    enqueueHttpTransaction(entry: NetworkLogEntry): void;
+    enqueueWsFrame(frame: WebSocketFrameEntry): void;
+  };
   vault: { getSnapshot(): WorkspaceSnapshot | null };
   workspaceService: {
     mutate(mutator: (base: WorkspaceSnapshot) => WorkspaceSnapshot): WorkspaceSnapshot;
@@ -80,6 +84,7 @@ export function wireWorkbenchEvents(deps: WorkbenchEventBridgeDeps): {
     fuzzRunner,
     recorder,
     scrapeLogger,
+    projectDb,
     vault,
     workspaceService,
     getScrapeConfig,
@@ -115,6 +120,7 @@ export function wireWorkbenchEvents(deps: WorkbenchEventBridgeDeps): {
   const pushNetwork = (entry: NetworkLogEntry) => {
     networkBuffer.unshift(entry);
     if (networkBuffer.length > MAX_NETWORK_BUFFER) networkBuffer.length = MAX_NETWORK_BUFFER;
+    projectDb?.enqueueHttpTransaction(entry);
     broadcastWs({ type: 'network', payload: entry });
     handleScrapedNetwork(entry);
   };
@@ -178,6 +184,7 @@ export function wireWorkbenchEvents(deps: WorkbenchEventBridgeDeps): {
   chromium.on('ws-frame', (frame: WebSocketFrameEntry) => {
     wsFramesBuffer.unshift(frame);
     if (wsFramesBuffer.length > MAX_WS_FRAMES_BUFFER) wsFramesBuffer.length = MAX_WS_FRAMES_BUFFER;
+    projectDb?.enqueueWsFrame(frame);
     broadcastWs({ type: 'ws-frame', payload: frame });
   });
 

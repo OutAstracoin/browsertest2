@@ -3,13 +3,16 @@ import type { WorkbenchStateController } from '../hooks/useWorkbenchState';
 import { workbenchApi } from '../services/workbenchApi';
 import type {
   AutomationSuite,
+  BCheckScript,
   ChromiumExtension,
   FuzzRunConfig,
   LoadTestConfig,
   LoadTestSuite,
+  MatchReplaceRule,
   MockRule,
   OAuthTokenEntry,
   PluginDefinition,
+  ProxyMitmConfig,
   ScrapeConfig,
   ScrapeZipExportOptions,
   ScriptMonitorConfig,
@@ -63,6 +66,15 @@ const ScriptGuardPanel = lazyWithRetry(() =>
 const SecurityScanPanel = lazyWithRetry(() =>
   import('./SecurityScanPanel').then((m) => ({ default: m.SecurityScanPanel })),
 );
+const MatchReplacePanel = lazyWithRetry(() =>
+  import('./MatchReplacePanel').then((m) => ({ default: m.MatchReplacePanel })),
+);
+const BChecksPanel = lazyWithRetry(() =>
+  import('./BChecksPanel').then((m) => ({ default: m.BChecksPanel })),
+);
+const ProjectDbPanel = lazyWithRetry(() =>
+  import('./ProjectDbPanel').then((m) => ({ default: m.ProjectDbPanel })),
+);
 
 interface WorkbenchPanelRouterProps {
   wb: WorkbenchStateController;
@@ -83,6 +95,69 @@ export const WorkbenchPanelRouter: React.FC<WorkbenchPanelRouterProps> = ({ wb }
             terminal={wb.terminal}
             currentUrl={wb.browserStatus.currentUrl}
             browserRunning={wb.browserStatus.running}
+            onNotify={wb.showToast}
+          />
+        )}
+
+        {wb.activeTab === 'matchreplace' && (
+          <MatchReplacePanel
+            rules={wb.matchReplaceRules}
+            proxyPort={wb.proxyPort}
+            onSaveRule={async (rule: Partial<MatchReplaceRule>) => {
+              const res = await workbenchApi.saveMatchReplaceRule(rule);
+              wb.applyWorkspaceSnapshot(res.workspace);
+            }}
+            onDeleteRule={async (id: string) => {
+              const res = await workbenchApi.deleteMatchReplaceRule(id);
+              wb.applyWorkspaceSnapshot(res.workspace);
+              wb.showToast('Deleted Match & Replace rule.');
+            }}
+            onBulkAction={async (action) => {
+              const res = await workbenchApi.bulkMatchReplaceRules(action);
+              wb.applyWorkspaceSnapshot(res.workspace);
+              wb.showToast(
+                action === 'clear'
+                  ? 'Cleared Match & Replace rules.'
+                  : action === 'enable-all'
+                    ? 'Enabled all Match & Replace rules.'
+                    : 'Paused all Match & Replace rules.',
+              );
+            }}
+            onTestInBrowser={(url) => {
+              wb.setActiveTab('browser');
+              void wb.handleNavigate(url);
+            }}
+            onNotify={wb.showToast}
+          />
+        )}
+
+        {wb.activeTab === 'bchecks' && (
+          <BChecksPanel
+            scripts={wb.bcheckScripts}
+            capturedCount={wb.networkLogs.length}
+            onSaveScript={async (script: Partial<BCheckScript>) => {
+              const res = await workbenchApi.saveBCheckScript(script);
+              wb.applyWorkspaceSnapshot(res.workspace);
+              return { script: res.script };
+            }}
+            onDeleteScript={async (id: string) => {
+              const res = await workbenchApi.deleteBCheckScript(id);
+              wb.applyWorkspaceSnapshot(res.workspace);
+            }}
+            onRunScript={(params) => workbenchApi.runBCheckScript(params)}
+            onNotify={wb.showToast}
+          />
+        )}
+
+        {wb.activeTab === 'projectdb' && (
+          <ProjectDbPanel
+            proxyPort={wb.proxyPort}
+            mitmConfig={wb.proxyMitmConfig}
+            onUpdateMitmConfig={async (cfg: ProxyMitmConfig) => {
+              const res = await workbenchApi.updateProxyMitmConfig(cfg);
+              wb.applyWorkspaceSnapshot(res.workspace);
+              return { workspace: res.workspace, caInfo: res.caInfo };
+            }}
             onNotify={wb.showToast}
           />
         )}

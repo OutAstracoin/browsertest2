@@ -3,19 +3,16 @@ import {
   Archive,
   Camera,
   Download,
-  Eye,
-  FileCode2,
   FolderArchive,
   FolderTree,
-  Image as ImageIcon,
   Layers,
   Plus,
-  RefreshCw,
-  Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { ScrapeDirectoryMap } from './ScrapeDirectoryMap';
+import { SCRAPE_CATEGORY_LABELS, ScrapedAssetsTab } from './ScrapedAssetsTab';
+import { ScraperTelemetryTabs, type ScrapeLogFileState } from './ScraperTelemetryTabs';
 import {
   ALL_ASSET_CATEGORIES,
   formatMaxAssetSizeMb,
@@ -33,6 +30,7 @@ import type {
   StorageChangeRecord,
   UrlFilterRule,
 } from '../shared/types';
+import { formatBytes } from '../utils/format';
 
 interface ScraperPanelProps {
   scrapeConfig: ScrapeConfig;
@@ -72,31 +70,6 @@ interface ScraperPanelProps {
 
 type ScrapeSubTab = 'assets' | 'dirmap' | 'network' | 'storage' | 'messaging' | 'logfile';
 
-const CATEGORY_LABELS: Record<ScrapedAssetCategory, string> = {
-  document: 'HTML / Docs',
-  stylesheet: 'CSS',
-  script: 'Scripts',
-  image: 'Images',
-  font: 'Fonts',
-  media: 'Media',
-  data: 'JSON / Data',
-  other: 'Other',
-};
-
-const SOURCE_LABELS: Record<ScrapedAssetRecord['source'], string> = {
-  'cdp-network': 'Live Network',
-  'cdp-resource-tree': 'Resource Tree',
-  'dom-snapshot': 'DOM Snapshot',
-  'dom-inline': 'Inline DOM',
-};
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   scrapeConfig,
   scrapedNetwork,
@@ -120,9 +93,6 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   const [newFilterPattern, setNewFilterPattern] = useState('');
   const [newFilterNote, setNewFilterNote] = useState('');
   const [subTab, setSubTab] = useState<ScrapeSubTab>('assets');
-  const [assetCategoryFilter, setAssetCategoryFilter] = useState<ScrapedAssetCategory | 'all'>('all');
-  const [assetSearch, setAssetSearch] = useState('');
-  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [zipOptions, setZipOptions] = useState<ScrapeZipExportOptions>({
@@ -134,12 +104,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
     includeLogFile: true,
   });
 
-  const [logFileState, setLogFileState] = useState<{
-    fileName: string;
-    filePath: string;
-    content: string;
-    sizeBytes: number;
-  } | null>(null);
+  const [logFileState, setLogFileState] = useState<ScrapeLogFileState | null>(null);
 
   const [liveSnapshot, setLiveSnapshot] = useState<{
     url: string;
@@ -195,44 +160,6 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
   const totalAssetBytes = useMemo(
     () => scrapedAssets.reduce((sum, asset) => sum + asset.sizeBytes, 0),
     [scrapedAssets],
-  );
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<ScrapedAssetCategory, number> = {
-      document: 0,
-      stylesheet: 0,
-      script: 0,
-      image: 0,
-      font: 0,
-      media: 0,
-      data: 0,
-      other: 0,
-    };
-    for (const asset of scrapedAssets) {
-      counts[asset.category] = (counts[asset.category] || 0) + 1;
-    }
-    return counts;
-  }, [scrapedAssets]);
-
-  const filteredAssets = useMemo(() => {
-    const query = assetSearch.trim().toLowerCase();
-    return scrapedAssets.filter((asset) => {
-      if (assetCategoryFilter !== 'all' && asset.category !== assetCategoryFilter) {
-        return false;
-      }
-      if (!query) return true;
-      return (
-        asset.url.toLowerCase().includes(query) ||
-        asset.archivePath.toLowerCase().includes(query) ||
-        asset.fileName.toLowerCase().includes(query) ||
-        asset.mimeType.toLowerCase().includes(query)
-      );
-    });
-  }, [scrapedAssets, assetCategoryFilter, assetSearch]);
-
-  const selectedAsset = useMemo(
-    () => scrapedAssets.find((item) => item.id === selectedAssetId) || null,
-    [scrapedAssets, selectedAssetId],
   );
 
   const activeAssetCategories = draft.assetCategories ?? [...ALL_ASSET_CATEGORIES];
@@ -492,7 +419,7 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
                         : 'border-[var(--border)] text-[var(--ink-muted)] opacity-60'
                     }`}
                   >
-                    {CATEGORY_LABELS[category]}
+                    {SCRAPE_CATEGORY_LABELS[category]}
                   </button>
                 );
               })}
@@ -896,397 +823,30 @@ export const ScraperPanel: React.FC<ScraperPanelProps> = ({
         )}
 
         {subTab === 'assets' && (
-          <div className="divide-y divide-[var(--border)]">
-            <div className="p-3 bg-[var(--surface-deep)]/40 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setAssetCategoryFilter('all')}
-                  className={`px-2.5 py-1 rounded-[2px] text-[11px] font-semibold transition-colors ${
-                    assetCategoryFilter === 'all'
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                      : 'border border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                  }`}
-                >
-                  All ({scrapedAssets.length})
-                </button>
-                {ALL_ASSET_CATEGORIES.map((category) => (
-                  <button
-                    key={category}
-                    type="button"
-                    onClick={() => setAssetCategoryFilter(category)}
-                    className={`px-2.5 py-1 rounded-[2px] text-[11px] font-medium transition-colors ${
-                      assetCategoryFilter === category
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold'
-                        : 'border border-[var(--border)] text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                    }`}
-                  >
-                    {CATEGORY_LABELS[category]} ({categoryCounts[category]})
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="relative">
-                  <Search
-                    className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    data-testid="asset-search-input"
-                    aria-label="Filter scraped assets"
-                    placeholder="Filter URL, file, MIME..."
-                    value={assetSearch}
-                    onChange={(e) => setAssetSearch(e.target.value)}
-                    className="pl-8 pr-2.5 py-1 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] text-xs w-52"
-                  />
-                </div>
-                {scrapedAssets.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedAssetId(null);
-                      void onClearScrapes(false, 'assets');
-                    }}
-                    className="px-2.5 py-1 rounded-[2px] border border-[var(--border-strong)] text-xs text-[var(--ink-muted)] hover:text-red-500 whitespace-nowrap"
-                  >
-                    Clear Assets
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="max-h-96 overflow-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-[var(--surface-deep)] text-slate-500 border-b border-[var(--border)] sticky top-0">
-                  <tr>
-                    <th className="py-2 px-3">Archive Path / URL</th>
-                    <th className="py-2 px-3">Category</th>
-                    <th className="py-2 px-3">MIME Type</th>
-                    <th className="py-2 px-3">Source</th>
-                    <th className="py-2 px-3 text-right">Size</th>
-                    <th className="py-2 px-3">SHA-256</th>
-                    <th className="py-2 px-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredAssets.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-500">
-                        {scrapedAssets.length === 0
-                          ? 'No page assets captured yet. Navigate inside the built-in browser or click "Scrape Page Assets" to capture HTML, CSS, JS, images, fonts, and inline resources.'
-                          : 'No assets match the current category or search filter.'}
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredAssets.map((asset) => {
-                      const isSelected = asset.id === selectedAssetId;
-                      return (
-                        <tr
-                          key={asset.id}
-                          data-testid="scraped-asset-row"
-                          className={`border-b border-slate-100 dark:border-slate-800/70 align-top transition-colors ${
-                            isSelected ? 'bg-[var(--accent)]/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                          }`}
-                        >
-                          <td className="py-2 px-3 max-w-xs">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedAssetId(isSelected ? null : asset.id)}
-                              className="text-left group block w-full"
-                            >
-                              <div className="font-mono font-semibold text-[var(--ink)] group-hover:text-[var(--accent)] truncate">
-                                {asset.archivePath}
-                              </div>
-                              <div className="font-mono text-[11px] text-slate-500 truncate">{asset.url}</div>
-                            </button>
-                          </td>
-                          <td className="py-2 px-3 whitespace-nowrap">
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] border border-[var(--border)] bg-[var(--surface-deep)] font-mono text-[11px] text-[var(--ink)]">
-                              {asset.category === 'image' ? (
-                                <ImageIcon className="w-3 h-3 text-emerald-500" aria-hidden="true" />
-                              ) : (
-                                <FileCode2 className="w-3 h-3 text-blue-500" aria-hidden="true" />
-                              )}
-                              {CATEGORY_LABELS[asset.category]}
-                            </span>
-                          </td>
-                          <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                            {asset.mimeType}
-                          </td>
-                          <td className="py-2 px-3 whitespace-nowrap text-[var(--ink-muted)]">
-                            {SOURCE_LABELS[asset.source]}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-right whitespace-nowrap tabular-nums">
-                            {formatBytes(asset.sizeBytes)}
-                          </td>
-                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                            {asset.sha256.slice(0, 12)}
-                          </td>
-                          <td className="py-2 px-3 whitespace-nowrap text-right">
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                title="Inspect asset preview"
-                                aria-label={`Inspect ${asset.fileName}`}
-                                onClick={() => setSelectedAssetId(isSelected ? null : asset.id)}
-                                className={`p-1 rounded-[2px] border ${
-                                  isSelected
-                                    ? 'border-[var(--accent)] text-[var(--accent)]'
-                                    : 'border-[var(--border)] text-slate-500 hover:text-[var(--ink)]'
-                                }`}
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                              <a
-                                href={`/api/scrape/assets/${encodeURIComponent(asset.id)}/download`}
-                                download={asset.fileName}
-                                title={`Download ${asset.fileName}`}
-                                aria-label={`Download ${asset.fileName}`}
-                                className="p-1 rounded-[2px] border border-[var(--border)] text-slate-500 hover:text-emerald-600"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                              </a>
-                              <button
-                                type="button"
-                                title="Remove asset"
-                                aria-label={`Delete ${asset.fileName}`}
-                                onClick={() => {
-                                  if (isSelected) setSelectedAssetId(null);
-                                  void onDeleteAsset(asset.id);
-                                }}
-                                className="p-1 rounded-[2px] border border-[var(--border)] text-slate-500 hover:text-red-500"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {selectedAsset && (
-              <div
-                data-testid="asset-preview-pane"
-                className="p-4 bg-[var(--surface-deep)]/60 space-y-3 border-t border-[var(--border-strong)]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="min-w-0">
-                    <div className="font-mono font-bold text-[var(--ink)] break-all">{selectedAsset.archivePath}</div>
-                    <div className="font-mono text-[11px] text-[var(--ink-muted)] break-all">{selectedAsset.url}</div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <a
-                      href={`/api/scrape/assets/${encodeURIComponent(selectedAsset.id)}/download`}
-                      download={selectedAsset.fileName}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[2px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold"
-                    >
-                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Download File</span>
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedAssetId(null)}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-[2px] border border-[var(--border-strong)] text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
-                    >
-                      <X className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Close</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-4 text-[11px] font-mono text-[var(--ink-muted)]">
-                  <span>MIME: {selectedAsset.mimeType}</span>
-                  <span>Size: {formatBytes(selectedAsset.sizeBytes)}</span>
-                  <span>Source: {SOURCE_LABELS[selectedAsset.source]}</span>
-                  <span>SHA-256: {selectedAsset.sha256}</span>
-                </div>
-
-                {selectedAsset.previewDataUrl ? (
-                  <div className="p-3 border border-[var(--border)] bg-slate-950/20 inline-block">
-                    <img
-                      src={selectedAsset.previewDataUrl}
-                      alt={selectedAsset.fileName}
-                      className="max-h-56 max-w-full object-contain"
-                    />
-                  </div>
-                ) : selectedAsset.previewText ? (
-                  <pre className="p-3 rounded-[2px] bg-slate-950 text-slate-200 font-mono text-xs overflow-auto max-h-64 whitespace-pre-wrap break-all">
-                    {selectedAsset.previewText}
-                  </pre>
-                ) : (
-                  <div className="p-3 rounded-[2px] border border-[var(--border)] bg-[var(--surface)] text-xs text-[var(--ink-muted)]">
-                    Binary asset ({formatBytes(selectedAsset.sizeBytes)}). Use Download File or Export All as ZIP to inspect the full binary content.
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <ScrapedAssetsTab
+            scrapedAssets={scrapedAssets}
+            onDeleteAsset={onDeleteAsset}
+            onClearAssets={() => onClearScrapes(false, 'assets')}
+          />
         )}
 
-        {subTab === 'network' && (
-          <div className="max-h-96 overflow-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-[var(--surface-deep)] text-slate-500 border-b border-[var(--border)] sticky top-0">
-                <tr>
-                  <th className="py-2 px-3">Timestamp</th>
-                  <th className="py-2 px-3">Method</th>
-                  <th className="py-2 px-3">Status</th>
-                  <th className="py-2 px-3">URL</th>
-                  <th className="py-2 px-3">Scraped Payload Snippet</th>
-                </tr>
-              </thead>
-              <tbody>
-                {scrapedNetwork.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-500">
-                      No scraped HTTP payloads yet. Navigate inside the built-in browser to record traffic.
-                    </td>
-                  </tr>
-                ) : (
-                  scrapedNetwork.map((item) => (
-                    <tr key={item.id} className="border-b border-slate-100 dark:border-slate-800/70 align-top">
-                      <td className="py-2 px-3 font-mono text-slate-500 whitespace-nowrap tabular-nums">
-                        {new Date(item.timestamp).toLocaleTimeString()}
-                      </td>
-                      <td className="py-2 px-3 font-mono font-semibold">{item.method}</td>
-                      <td className="py-2 px-3 font-mono tabular-nums">{item.status ?? '—'}</td>
-                      <td className="py-2 px-3 font-mono break-all max-w-xs">{item.url}</td>
-                      <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300 max-w-md truncate">
-                        {item.bodySnippet || `${item.sizeBytes} bytes`}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {subTab === 'storage' && (
-          <div className="max-h-96 overflow-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-[var(--surface-deep)] text-slate-500 border-b border-[var(--border)] sticky top-0">
-                <tr>
-                  <th className="py-2 px-3">Timestamp</th>
-                  <th className="py-2 px-3">Store Type</th>
-                  <th className="py-2 px-3">Operation</th>
-                  <th className="py-2 px-3">Key / Scope</th>
-                  <th className="py-2 px-3">Value / Detail</th>
-                  <th className="py-2 px-3">URL</th>
-                </tr>
-              </thead>
-              <tbody>
-                {storageChanges.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">
-                      No storage or worker mutations recorded yet. Open /sandbox/lab or click Scrape Storage Snapshot.
-                    </td>
-                  </tr>
-                ) : (
-                  storageChanges.map((item) => (
-                    <tr key={item.id} className="border-b border-slate-100 dark:border-slate-800/70 align-top">
-                      <td className="py-2 px-3 font-mono text-slate-500 whitespace-nowrap tabular-nums">
-                        {new Date(item.timestamp).toLocaleTimeString()}
-                      </td>
-                      <td className="py-2 px-3 font-semibold text-[var(--accent)]">{item.storageType}</td>
-                      <td className="py-2 px-3 font-mono">{item.operation}</td>
-                      <td className="py-2 px-3 font-mono break-all max-w-[180px]">{item.key}</td>
-                      <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300 max-w-xs break-all">
-                        {item.newValue || item.oldValue || item.detail || '—'}
-                      </td>
-                      <td className="py-2 px-3 font-mono text-slate-500 break-all max-w-[200px]">{item.url}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {subTab === 'messaging' && (
-          <div className="max-h-96 overflow-auto">
-            <table className="w-full text-left border-collapse text-xs">
-              <thead className="bg-[var(--surface-deep)] text-slate-500 border-b border-[var(--border)] sticky top-0">
-                <tr>
-                  <th className="py-2 px-3">Timestamp</th>
-                  <th className="py-2 px-3">Transport</th>
-                  <th className="py-2 px-3">Direction</th>
-                  <th className="py-2 px-3">Endpoint / Origin</th>
-                  <th className="py-2 px-3">Payload Frame</th>
-                </tr>
-              </thead>
-              <tbody>
-                {messagingRecords.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-slate-500">
-                      No WebSocket, postMessage, or BroadcastChannel frames captured yet.
-                    </td>
-                  </tr>
-                ) : (
-                  messagingRecords.map((item) => (
-                    <tr key={item.id} className="border-b border-slate-100 dark:border-slate-800/70 align-top">
-                      <td className="py-2 px-3 font-mono text-slate-500 whitespace-nowrap tabular-nums">
-                        {new Date(item.timestamp).toLocaleTimeString()}
-                      </td>
-                      <td className="py-2 px-3 font-semibold">{item.transport}</td>
-                      <td className="py-2 px-3 font-mono">{item.direction}</td>
-                      <td className="py-2 px-3 font-mono break-all max-w-xs">{item.url}</td>
-                      <td className="py-2 px-3 font-mono text-[var(--ink-muted)] break-all max-w-md">
-                        {item.payload}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {subTab === 'logfile' && (
-          <div className="p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="font-mono text-slate-600 dark:text-slate-300">
-                {logFileState ? `${logFileState.filePath} (${logFileState.sizeBytes} bytes)` : 'Loading log file...'}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void onFetchLogFile().then(setLogFileState)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-strong)] text-xs font-medium whitespace-nowrap"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Refresh</span>
-                </button>
-                <a
-                  href="/api/scrape/log-file/download"
-                  download
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] text-xs font-semibold whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Download .txt</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void onClearScrapes(true, 'all').then(() => onFetchLogFile().then(setLogFileState))}
-                  className="px-2.5 py-1.5 rounded-[2px] border border-red-300 dark:border-red-900 text-red-600 dark:text-red-400 text-xs font-medium whitespace-nowrap"
-                >
-                  Truncate File
-                </button>
-              </div>
-            </div>
-            <pre
-              data-testid="external-log-tail"
-              className="p-3 rounded-[2px] bg-slate-950 text-slate-200 font-mono text-xs overflow-auto max-h-80 whitespace-pre-wrap"
-            >
-              {logFileState?.content || 'External text log file is currently empty.'}
-            </pre>
-          </div>
+        {(subTab === 'network' || subTab === 'storage' || subTab === 'messaging' || subTab === 'logfile') && (
+          <ScraperTelemetryTabs
+            activeTab={subTab}
+            scrapedNetwork={scrapedNetwork}
+            storageChanges={storageChanges}
+            messagingRecords={messagingRecords}
+            logFileState={logFileState}
+            onRefreshLogFile={async () => {
+              const latest = await onFetchLogFile();
+              setLogFileState(latest);
+            }}
+            onTruncateLogFile={async () => {
+              await onClearScrapes(true, 'all');
+              const latest = await onFetchLogFile();
+              setLogFileState(latest);
+            }}
+          />
         )}
       </section>
     </div>

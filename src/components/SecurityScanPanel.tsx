@@ -1,11 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ShieldAlert,
   RefreshCw,
   Download,
   Search,
   CheckCircle2,
-  AlertTriangle,
   Radar,
   FileText,
 } from 'lucide-react';
@@ -14,9 +12,10 @@ import {
   runSecurityVulnerabilityScan,
   type SecurityCategory,
   type SecurityFinding,
-  type SecuritySeverity,
 } from '../shared/securityScan';
 import type { CookieItem, NetworkLogEntry, OAuthTokenEntry } from '../shared/types';
+import { triggerClientDownload as triggerDownload } from '../utils/apiClient';
+import { SecurityFindingDetailPane, SEVERITY_BADGE_CLASS } from './SecurityFindingDetailPane';
 
 interface SecurityScanPanelProps {
   networkLogs: NetworkLogEntry[];
@@ -28,30 +27,6 @@ interface SecurityScanPanelProps {
 
 type CategoryFilter = 'all' | 'critical-high' | SecurityCategory;
 
-const SEVERITY_BADGE_CLASS: Record<SecuritySeverity, string> = {
-  critical: 'border-red-500/70 bg-red-500/15 text-red-500 font-bold',
-  high: 'border-orange-500/70 bg-orange-500/15 text-orange-500 font-bold',
-  medium: 'border-amber-500/60 bg-amber-500/10 text-amber-500 font-bold',
-  low: 'border-sky-500/50 bg-sky-500/10 text-sky-400',
-  info: 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink-muted)]',
-};
-
-const CATEGORY_LABEL: Record<SecurityCategory, string> = {
-  'owasp-top10': 'OWASP Top 10',
-  'cors-headers': 'CORS & Headers',
-  'jwt-weakness': 'JWT Weakness',
-  'cookies-storage': 'Cookie Security',
-};
-
-function triggerDownload(content: string, filename: string, mimeType: string) {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export const SecurityScanPanel: React.FC<SecurityScanPanelProps> = ({
   networkLogs,
@@ -371,64 +346,7 @@ export const SecurityScanPanel: React.FC<SecurityScanPanelProps> = ({
               </table>
             </div>
 
-            {selectedFinding && (
-              <div className="lg:col-span-5 max-h-[420px] overflow-auto p-4 space-y-3.5 bg-[var(--surface-deep)] text-xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase">
-                      <span className={`px-2 py-0.5 border ${SEVERITY_BADGE_CLASS[selectedFinding.severity]}`}>
-                        {selectedFinding.severity}
-                      </span>
-                      <span className="px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)]">
-                        {CATEGORY_LABEL[selectedFinding.category]}
-                      </span>
-                    </div>
-                    <h2 className="font-brand text-sm font-extrabold text-[var(--ink)]">
-                      {selectedFinding.title}
-                    </h2>
-                  </div>
-                  <ShieldAlert className="w-4 h-4 text-[var(--accent)] shrink-0 mt-1" aria-hidden="true" />
-                </div>
-
-                <div className="p-2.5 border border-[var(--border)] bg-[var(--surface)] font-mono text-[11px] space-y-1">
-                  <div>
-                    <span className="text-[var(--ink-faint)]">STANDARD: </span>
-                    <span className="text-[var(--ink)] font-bold">{selectedFinding.owaspRef}</span>
-                  </div>
-                  <div className="break-all">
-                    <span className="text-[var(--ink-faint)]">TARGET: </span>
-                    <span className="text-[var(--ink)]">{selectedFinding.endpoint}</span>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="font-mono text-[10px] uppercase font-bold text-[var(--ink-faint)] mb-1">
-                    Risk Analysis
-                  </div>
-                  <p className="text-xs text-[var(--ink-muted)] leading-relaxed">{selectedFinding.description}</p>
-                </div>
-
-                <div>
-                  <div className="font-mono text-[10px] uppercase font-bold text-[var(--ink-faint)] mb-1">
-                    Masked Evidence
-                  </div>
-                  <pre
-                    data-testid="security-finding-evidence"
-                    className="p-2.5 border border-[var(--border-strong)] bg-[var(--surface)] font-mono text-[11px] text-[var(--ink)] whitespace-pre-wrap break-all"
-                  >
-                    {selectedFinding.evidence}
-                  </pre>
-                </div>
-
-                <div className="p-3 border border-emerald-500/30 bg-emerald-500/5 space-y-1">
-                  <div className="flex items-center gap-1.5 font-mono text-[10px] uppercase font-bold text-emerald-500">
-                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Recommended Remediation</span>
-                  </div>
-                  <p className="text-xs text-[var(--ink)] leading-relaxed">{selectedFinding.remediation}</p>
-                </div>
-              </div>
-            )}
+            {selectedFinding && <SecurityFindingDetailPane finding={selectedFinding} />}
           </div>
         )}
       </section>

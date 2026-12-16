@@ -1,139 +1,40 @@
 import { sanitizeLogFileName } from './rules';
-import type {
-  MessagingRecord,
-  ScrapeZipExportOptions,
-  ScrapedAssetCategory,
-  ScrapedAssetRecord,
-  ScrapedNetworkRecord,
-  StorageChangeRecord,
-} from './types';
+import {
+  ASSET_SOURCE_DISPLAY,
+  type DirMapNode,
+  type DirMapRelationRole,
+  type ScrapeDirMapInput,
+  type ScrapeDirMapResult,
+} from './scrapeDirMapTypes';
+import type { ScrapedAssetCategory } from './types';
 
-export type DirMapViewMode = 'archive' | 'parent-child' | 'by-page';
+export {
+  ASSET_SOURCE_DISPLAY,
+  formatDirMapBytes,
+  type DirMapJsonReport,
+  type DirMapJsonReportNode,
+  type DirMapNode,
+  type DirMapNodeKind,
+  type DirMapRelationRole,
+  type DirMapViewMode,
+  type ScrapeDirMapInput,
+  type ScrapeDirMapResult,
+} from './scrapeDirMapTypes';
 
-export type DirMapNodeKind =
-  | 'folder'
-  | 'asset'
-  | 'bundle-meta'
-  | 'bundle-dataset'
-  | 'bundle-log';
-
-export type DirMapRelationRole =
-  | 'root'
-  | 'parent-page'
-  | 'resource-group'
-  | 'child-resource'
-  | 'bundle-index'
-  | 'telemetry';
-
-export interface DirMapNode {
-  id: string;
-  name: string;
-  path: string;
-  kind: DirMapNodeKind;
-  sizeBytes: number;
-  fileCount: number;
-  includedInZip: boolean;
-  excludedCount: number;
-  children?: DirMapNode[];
-  description?: string;
-  recordCount?: number;
-  asset?: ScrapedAssetRecord;
-  sourceBreakdown?: Record<string, number>;
-  mappingHint?: string;
-  combineRule?: string;
-  relationRole?: DirMapRelationRole;
-  parentPageUrl?: string;
-}
-
-export interface ScrapeDirMapInput {
-  scrapedAssets: ScrapedAssetRecord[];
-  scrapedNetwork: ScrapedNetworkRecord[];
-  storageChanges: StorageChangeRecord[];
-  messagingRecords: MessagingRecord[];
-  scriptEventsCount: number;
-  logFileName: string;
-  logFileSizeBytes?: number;
-  zipOptions: ScrapeZipExportOptions;
-  viewMode: DirMapViewMode;
-  searchQuery?: string;
-}
-
-export interface ScrapeDirMapResult {
-  root: DirMapNode;
-  totalFiles: number;
-  includedFiles: number;
-  excludedFiles: number;
-  totalFolders: number;
-  totalBytes: number;
-  includedBytes: number;
-  allFolderIds: string[];
-}
-
-export interface DirMapJsonReportNode {
-  id: string;
-  name: string;
-  path: string;
-  kind: DirMapNodeKind;
-  relationRole?: DirMapRelationRole;
-  sizeBytes: number;
-  fileCount: number;
-  includedInZip: boolean;
-  excludedCount: number;
-  description?: string;
-  combineRule?: string;
-  recordCount?: number;
-  sourceBreakdown?: Record<string, number>;
-  mapping?: {
-    originatingPage: string;
-    sourceUrl: string;
-    archivePath: string;
-    category: ScrapedAssetCategory;
-    mimeType: string;
-    source: ScrapedAssetRecord['source'];
-    sha256: string;
-    timestamp: string;
-  };
-  children?: DirMapJsonReportNode[];
-}
-
-export interface DirMapJsonReport {
-  schemaVersion: 1;
-  reportType: 'prismqa-scrape-directory-map';
-  exportedAt: string;
-  viewMode: DirMapViewMode;
-  logFileName: string;
-  searchFilter: string | null;
-  summary: {
-    totalFiles: number;
-    includedFiles: number;
-    excludedFiles: number;
-    totalFolders: number;
-    totalBytes: number;
-    includedBytes: number;
-  };
-  zipOptions: ScrapeZipExportOptions;
-  tree: DirMapJsonReportNode;
-}
+export {
+  buildDirMapJsonReport,
+  buildDirMapTextReport,
+  buildSyntheticBundlePreview,
+  renderAsciiDirTree,
+  type DirMapReportMeta,
+  type SyntheticBundlePreviewInput,
+} from './scrapeDirMapReports';
 
 const utf8Encoder = new TextEncoder();
 
 function utf8ByteLength(text: string): number {
   return utf8Encoder.encode(text).length;
 }
-
-export function formatDirMapBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-export const ASSET_SOURCE_DISPLAY: Record<ScrapedAssetRecord['source'], string> = {
-  'cdp-network': 'Live Network',
-  'cdp-resource-tree': 'Resource Tree',
-  'dom-snapshot': 'DOM Snapshot',
-  'dom-inline': 'Inline DOM',
-};
 
 const PARENT_CHILD_GROUP_LABELS: Record<ScrapedAssetCategory, string> = {
   document: 'Documents & Snapshots',
@@ -922,199 +823,4 @@ export function collectFolderIdsUpToDepth(root: DirMapNode, maxDepth: number): s
   };
   walk(root, 0);
   return ids;
-}
-
-export function renderAsciiDirTree(
-  root: DirMapNode,
-  options?: { includeMappingHints?: boolean; onlyIncluded?: boolean },
-): string {
-  const includeHints = options?.includeMappingHints !== false;
-  const onlyIncluded = options?.onlyIncluded === true;
-  const lines: string[] = [];
-
-  lines.push(`${root.name} (${root.fileCount} files · ${formatDirMapBytes(root.sizeBytes)})`);
-
-  const walk = (children: DirMapNode[], prefix: string) => {
-    const visible = onlyIncluded ? children.filter((c) => c.includedInZip) : children;
-    visible.forEach((child, idx) => {
-      const isLast = idx === visible.length - 1;
-      const connector = isLast ? '└── ' : '├── ';
-      const nextPrefix = prefix + (isLast ? '    ' : '│   ');
-
-      if (child.kind === 'folder') {
-        const suffix = `(${child.fileCount} ${child.fileCount === 1 ? 'file' : 'files'} · ${formatDirMapBytes(child.sizeBytes)})`;
-        const exclNote = !child.includedInZip ? ' [excluded from ZIP]' : '';
-        lines.push(`${prefix}${connector}${child.name}/ ${suffix}${exclNote}`);
-        if (child.children && child.children.length > 0) {
-          walk(child.children, nextPrefix);
-        }
-      } else {
-        const sizeLabel = formatDirMapBytes(child.sizeBytes);
-        const exclNote = !child.includedInZip ? ' [excluded]' : '';
-        let hint = '';
-        if (includeHints) {
-          if (child.asset && child.mappingHint) {
-            const src = ASSET_SOURCE_DISPLAY[child.asset.source];
-            hint = child.mappingHint.startsWith('→')
-              ? `  ${child.mappingHint} [${src}]`
-              : `  ← ${child.mappingHint} [${src}]`;
-          } else if (typeof child.recordCount === 'number') {
-            hint = `  [${child.recordCount} ${child.recordCount === 1 ? 'record' : 'records'}]`;
-          }
-        }
-        lines.push(`${prefix}${connector}${child.name} (${sizeLabel})${exclNote}${hint}`);
-      }
-    });
-  };
-
-  if (root.children && root.children.length > 0) {
-    walk(root.children, '');
-  }
-
-  return lines.join('\n');
-}
-
-function serializeNodeForJsonReport(node: DirMapNode): DirMapJsonReportNode {
-  const out: DirMapJsonReportNode = {
-    id: node.id,
-    name: node.name,
-    path: node.path,
-    kind: node.kind,
-    ...(node.relationRole ? { relationRole: node.relationRole } : {}),
-    sizeBytes: node.sizeBytes,
-    fileCount: node.fileCount,
-    includedInZip: node.includedInZip,
-    excludedCount: node.excludedCount,
-    ...(node.description ? { description: node.description } : {}),
-    ...(node.combineRule ? { combineRule: node.combineRule } : {}),
-    ...(typeof node.recordCount === 'number' ? { recordCount: node.recordCount } : {}),
-    ...(node.sourceBreakdown && Object.keys(node.sourceBreakdown).length > 0
-      ? { sourceBreakdown: { ...node.sourceBreakdown } }
-      : {}),
-  };
-
-  if (node.asset) {
-    out.mapping = {
-      originatingPage: node.asset.pageUrl || '',
-      sourceUrl: node.asset.url,
-      archivePath: node.asset.archivePath,
-      category: node.asset.category,
-      mimeType: node.asset.mimeType,
-      source: node.asset.source,
-      sha256: node.asset.sha256,
-      timestamp: node.asset.timestamp,
-    };
-  }
-
-  if (node.children && node.children.length > 0) {
-    out.children = node.children.map(serializeNodeForJsonReport);
-  }
-
-  return out;
-}
-
-export function buildDirMapJsonReport(
-  result: ScrapeDirMapResult,
-  meta: {
-    viewMode: DirMapViewMode;
-    logFileName: string;
-    zipOptions: ScrapeZipExportOptions;
-    searchQuery?: string;
-    exportedAt?: string;
-  },
-): DirMapJsonReport {
-  return {
-    schemaVersion: 1,
-    reportType: 'prismqa-scrape-directory-map',
-    exportedAt: meta.exportedAt || new Date().toISOString(),
-    viewMode: meta.viewMode,
-    logFileName: sanitizeLogFileName(meta.logFileName || 'session-scrape-log.txt'),
-    searchFilter: meta.searchQuery?.trim() ? meta.searchQuery.trim() : null,
-    summary: {
-      totalFiles: result.totalFiles,
-      includedFiles: result.includedFiles,
-      excludedFiles: result.excludedFiles,
-      totalFolders: result.totalFolders,
-      totalBytes: result.totalBytes,
-      includedBytes: result.includedBytes,
-    },
-    zipOptions: { ...meta.zipOptions },
-    tree: serializeNodeForJsonReport(result.root),
-  };
-}
-
-export function buildDirMapTextReport(
-  result: ScrapeDirMapResult,
-  meta: {
-    viewMode: DirMapViewMode;
-    logFileName: string;
-    zipOptions: ScrapeZipExportOptions;
-    searchQuery?: string;
-    exportedAt?: string;
-  },
-): string {
-  const exportedAt = meta.exportedAt || new Date().toISOString();
-  const modeLabel =
-    meta.viewMode === 'archive'
-      ? 'Archive Layout (ZIP)'
-      : meta.viewMode === 'parent-child'
-        ? 'Parent-Child Resource Dependency Tree'
-        : 'By Source Page & Origin';
-
-  const assetMappings: Array<{
-    archivePath: string;
-    url: string;
-    pageUrl: string;
-    source: string;
-    size: string;
-    sha256: string;
-  }> = [];
-
-  const collectAssets = (node: DirMapNode) => {
-    if (node.asset) {
-      assetMappings.push({
-        archivePath: node.asset.archivePath,
-        url: node.asset.url,
-        pageUrl: node.asset.pageUrl || 'N/A',
-        source: ASSET_SOURCE_DISPLAY[node.asset.source],
-        size: formatDirMapBytes(node.asset.sizeBytes),
-        sha256: node.asset.sha256.slice(0, 16),
-      });
-    }
-    if (node.children) {
-      for (const child of node.children) {
-        collectAssets(child);
-      }
-    }
-  };
-  collectAssets(result.root);
-
-  const lines: string[] = [
-    'PrismQA Scraped Resources Directory Map Report',
-    '==============================================',
-    `Exported At : ${exportedAt}`,
-    `View Mode   : ${modeLabel}`,
-    `Total Files : ${result.totalFiles} (${result.includedFiles} included in ZIP, ${result.excludedFiles} excluded)`,
-    `Total Size  : ${formatDirMapBytes(result.totalBytes)} (${formatDirMapBytes(result.includedBytes)} included)`,
-    `Folders     : ${result.totalFolders}`,
-  ];
-
-  if (meta.searchQuery?.trim()) {
-    lines.push(`Filter      : ${meta.searchQuery.trim()}`);
-  }
-
-  lines.push('', 'Directory Tree', '--------------', renderAsciiDirTree(result.root, { includeMappingHints: true }));
-
-  if (assetMappings.length > 0) {
-    lines.push('', 'Resource Combination Mappings', '-----------------------------');
-    for (const item of assetMappings) {
-      lines.push(
-        `${item.archivePath} (${item.size}, ${item.source}, sha256:${item.sha256})`,
-        `  Source URL : ${item.url}`,
-        `  Parent Page: ${item.pageUrl}`,
-      );
-    }
-  }
-
-  return `${lines.join('\n')}\n`;
 }

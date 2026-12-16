@@ -9,6 +9,8 @@ import {
   type HarDiffMatchMode,
 } from '../shared/harDiff';
 import type { BrowserProfile, CookieItem, NetworkLogEntry } from '../shared/types';
+import { triggerClientDownload } from '../utils/apiClient';
+import { HarDiffDetailPane } from './HarDiffDetailPane';
 
 interface HarDiffPanelProps {
   networkLogs: NetworkLogEntry[];
@@ -149,13 +151,11 @@ export const HarDiffPanel: React.FC<HarDiffPanelProps> = ({
 
   const handleExportReport = () => {
     if (!report) return;
-    const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `prismqa-har-diff-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerClientDownload(
+      JSON.stringify(report, null, 2),
+      `prismqa-har-diff-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+      'application/json',
+    );
     onNotify('Exported HAR comparison report JSON.');
   };
 
@@ -208,59 +208,39 @@ export const HarDiffPanel: React.FC<HarDiffPanelProps> = ({
 
       {/* Dual Archive Input Slots */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="p-4 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-bold uppercase text-[var(--ink)]">Baseline Archive (A)</span>
-            <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)] truncate">{baselineLabel}</span>
+        {(
+          [
+            { slot: 'baseline', title: 'Baseline Archive (A)', label: baselineLabel },
+            { slot: 'candidate', title: 'Candidate Archive (B)', label: candidateLabel },
+          ] as const
+        ).map(({ slot, title, label }) => (
+          <div key={slot} className="p-4 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-xs font-bold uppercase text-[var(--ink)]">{title}</span>
+              <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)] truncate">{label}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-deep)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)] cursor-pointer">
+                <FileUp className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                <span>Upload .har File</span>
+                <input
+                  type="file"
+                  accept=".har,.json,application/json"
+                  className="sr-only"
+                  onChange={(e) => void handleFileUpload(slot, e.target.files?.[0] || null)}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => handleLoadCurrentTraffic(slot)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)]"
+              >
+                <Radio className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                <span>Load Live Capture ({networkLogs.length})</span>
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-deep)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)] cursor-pointer">
-              <FileUp className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>Upload .har File</span>
-              <input
-                type="file"
-                accept=".har,.json,application/json"
-                className="sr-only"
-                onChange={(e) => void handleFileUpload('baseline', e.target.files?.[0] || null)}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => handleLoadCurrentTraffic('baseline')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)]"
-            >
-              <Radio className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-              <span>Load Live Capture ({networkLogs.length})</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="p-4 border-2 border-[var(--border-strong)] bg-[var(--surface)] space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-bold uppercase text-[var(--ink)]">Candidate Archive (B)</span>
-            <span className="font-mono text-[11px] tabular-nums text-[var(--ink-muted)] truncate">{candidateLabel}</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-deep)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)] cursor-pointer">
-              <FileUp className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>Upload .har File</span>
-              <input
-                type="file"
-                accept=".har,.json,application/json"
-                className="sr-only"
-                onChange={(e) => void handleFileUpload('candidate', e.target.files?.[0] || null)}
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => handleLoadCurrentTraffic('candidate')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)]"
-            >
-              <Radio className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
-              <span>Load Live Capture ({networkLogs.length})</span>
-            </button>
-          </div>
-        </div>
+        ))}
       </div>
 
       {/* Matching & Latency Threshold Controls */}
@@ -517,119 +497,7 @@ export const HarDiffPanel: React.FC<HarDiffPanelProps> = ({
               </div>
             </div>
 
-            {/* Selected Entry Detail Diff Inspector */}
-            <div className="lg:col-span-6 border-2 border-[var(--border-strong)] bg-[var(--surface)] p-4 space-y-4">
-              {selectedEntry ? (
-                <>
-                  <div className="border-b border-[var(--border)] pb-3 space-y-1">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="font-mono text-xs font-bold text-[var(--ink)] break-all">
-                        {selectedEntry.method} {selectedEntry.displayPath}
-                      </h2>
-                      <span className="font-mono text-[10px] uppercase px-2 py-0.5 border border-[var(--border)] bg-[var(--surface-deep)] text-[var(--ink-muted)] tabular-nums">
-                        Call #{selectedEntry.occurrence}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 pt-2 font-mono text-[11px] tabular-nums">
-                      <div className="p-2 border border-[var(--border)] bg-[var(--surface-deep)]">
-                        <div className="text-[10px] text-[var(--ink-muted)] uppercase">Status A → B</div>
-                        <div className={selectedEntry.statusRegression ? 'text-red-500 font-bold' : 'text-[var(--ink)]'}>
-                          {selectedEntry.baselineStatus ?? '—'} → {selectedEntry.candidateStatus ?? '—'}
-                        </div>
-                      </div>
-                      <div className="p-2 border border-[var(--border)] bg-[var(--surface-deep)]">
-                        <div className="text-[10px] text-[var(--ink-muted)] uppercase">Timing A → B</div>
-                        <div className={selectedEntry.latencyRegression ? 'text-amber-500 font-bold' : 'text-[var(--ink)]'}>
-                          {selectedEntry.baselineTimeMs ?? '—'}ms → {selectedEntry.candidateTimeMs ?? '—'}ms
-                          {selectedEntry.latencyPctChange !== null ? ` (${selectedEntry.latencyPctChange > 0 ? '+' : ''}${selectedEntry.latencyPctChange}%)` : ''}
-                        </div>
-                      </div>
-                      <div className="p-2 border border-[var(--border)] bg-[var(--surface-deep)]">
-                        <div className="text-[10px] text-[var(--ink-muted)] uppercase">Payload Size</div>
-                        <div className="text-[var(--ink)]">
-                          {selectedEntry.payloadDiff.baselineBytes}B → {selectedEntry.payloadDiff.candidateBytes}B
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Response Headers Diff */}
-                  <div className="space-y-1.5">
-                    <div className="font-mono text-[10px] uppercase text-[var(--ink-muted)] font-bold">
-                      Response Headers Diff ({selectedEntry.headerDiffs.length})
-                    </div>
-                    {selectedEntry.headerDiffs.length === 0 ? (
-                      <div className="p-2.5 border border-[var(--border)] bg-[var(--surface-deep)] font-mono text-[11px] text-[var(--ink-muted)]">
-                        No response header differences detected.
-                      </div>
-                    ) : (
-                      <div className="border border-[var(--border)] bg-[var(--surface-deep)] divide-y divide-[var(--border)] max-h-44 overflow-auto font-mono text-[11px]">
-                        {selectedEntry.headerDiffs.map((h) => (
-                          <div key={`${h.kind}-${h.name}`} className="p-2 space-y-0.5">
-                            <div className="flex items-center justify-between">
-                              <span className="font-bold text-[var(--ink)]">{h.name}</span>
-                              <span
-                                className={`uppercase text-[10px] font-bold ${
-                                  h.kind === 'added'
-                                    ? 'text-emerald-500'
-                                    : h.kind === 'removed'
-                                      ? 'text-red-500'
-                                      : 'text-amber-500'
-                                }`}
-                              >
-                                {h.kind}
-                              </span>
-                            </div>
-                            {h.baselineValue !== undefined && (
-                              <div className="text-red-400 break-all">- A: {h.baselineValue}</div>
-                            )}
-                            {h.candidateValue !== undefined && (
-                              <div className="text-emerald-400 break-all">+ B: {h.candidateValue}</div>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Payload Line Diff */}
-                  <div className="space-y-1.5">
-                    <div className="font-mono text-[10px] uppercase text-[var(--ink-muted)] font-bold">
-                      Response Payload Diff
-                    </div>
-                    {selectedEntry.payloadDiff.diffLines.length === 0 ? (
-                      <div className="p-2.5 border border-[var(--border)] bg-[var(--surface-deep)] font-mono text-[11px] text-[var(--ink-muted)]">
-                        {selectedEntry.payloadDiff.textChanged
-                          ? 'Response byte length changed.'
-                          : 'Response payloads match across Baseline and Candidate.'}
-                      </div>
-                    ) : (
-                      <pre className="p-2.5 border border-[var(--border)] bg-[var(--surface-deep)] font-mono text-[11px] overflow-auto max-h-64 leading-relaxed">
-                        {selectedEntry.payloadDiff.diffLines.map((line, idx) => (
-                          <div
-                            key={idx}
-                            className={
-                              line.type === 'added'
-                                ? 'bg-emerald-500/15 text-emerald-400 px-1'
-                                : line.type === 'removed'
-                                  ? 'bg-red-500/15 text-red-400 px-1'
-                                  : 'text-[var(--ink-muted)] px-1'
-                            }
-                          >
-                            {line.type === 'added' ? '+ ' : line.type === 'removed' ? '- ' : '  '}
-                            {line.text}
-                          </div>
-                        ))}
-                      </pre>
-                    )}
-                  </div>
-                </>
-              ) : (
-                <div className="p-8 text-center font-mono text-xs text-[var(--ink-muted)]">
-                  Select an endpoint row on the left to inspect header and payload differences.
-                </div>
-              )}
-            </div>
+            <HarDiffDetailPane selectedEntry={selectedEntry} />
           </div>
         </>
       )}

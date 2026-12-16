@@ -2,16 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveProfileDeviceMetrics } from '../src/shared/devices';
-import {
-  buildExtensionInitScripts,
-  buildPrivacyInitScript,
-  buildProfileExtraHeaders,
-  buildRuntimeTelemetryScript,
-  normalizeNavigationUrl,
-  profileDirectoryName,
-} from '../src/shared/rules';
-import { resolveMaxAssetSizeBytes } from '../src/shared/scrapeAssets';
+import { normalizeNavigationUrl, profileDirectoryName } from '../src/shared/rules';
 import { clampCpuThrottleRate, profileNetworkSettings, resolveCdpNetworkConditions } from '../src/shared/throttling';
 import type {
   BrowserProfile,
@@ -32,7 +23,6 @@ import type {
   SavedSessionState,
   ScrapeConfig,
   ScriptMonitorConfig,
-  StorageChangeRecord,
   ThrottlingConfig,
 } from '../src/shared/types';
 import {
@@ -53,6 +43,11 @@ import {
   type StorageSnapshotResult,
 } from './chromiumCollector';
 import { evaluateConsoleExpressionOnCdp } from './chromiumConsoleEval';
+import {
+  applyTabProfileAndPolicies,
+  buildChromiumLaunchArgs,
+  diffCookiesToStorageChanges,
+} from './chromiumTabConfig';
 import { RequestInterceptorManager, type ResolveInterceptResult } from './interceptorManager';
 
 let cdpLogSeq = 0;
@@ -196,29 +191,11 @@ export class ChromiumEngine extends EventEmitter {
     }
     fs.mkdirSync(userDataDir, { recursive: true });
 
-    const args = [
-      '--headless',
-      '--remote-debugging-port=0',
-      `--user-data-dir=${userDataDir}`,
-      `--proxy-server=http://127.0.0.1:${this.proxyPort}`,
-      '--proxy-bypass-list=<-loopback>',
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-gpu',
-      '--disable-background-timer-throttling',
-      '--disable-renderer-backgrounding',
-      `--window-size=${profile.viewportWidth},${profile.viewportHeight}`,
-      '--mute-audio',
-      'about:blank',
-    ];
-
-    if (profile.webrtcMode !== 'default') {
-      args.push(
-        '--webrtc-ip-handling-policy=disable_non_proxied_udp',
-        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-      );
-    }
+    const args = buildChromiumLaunchArgs({
+      userDataDir,
+      proxyPort: this.proxyPort,
+      profile,
+    });
 
     const executable = resolveChromiumExecutable();
     const spawned = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -548,39 +525,14 @@ export class ChromiumEngine extends EventEmitter {
     try {
       const cookies = await this.getCookies();
       if (tab !== this.getActiveTab()) return;
-      const currentUrl = tab.url;
-      const nextMap = new Map<string, string>();
-      for (const c of cookies) {
-        const k = `${c.domain}|${c.path}|${c.name}`;
-        nextMap.set(k, c.value);
-        const prevVal = this.lastCookieMap.get(k);
-        if (prevVal === undefined || prevVal !== c.value) {
-          this.emit('storage-change', {
-            id: `ck-${++cdpLogSeq}`,
-            timestamp: new Date().toISOString(),
-            storageType: 'cookie',
-            operation: 'set',
-            url: currentUrl,
-            key: c.name,
-            oldValue: prevVal,
-            newValue: c.value,
-            detail: `domain=${c.domain} path=${c.path}`,
-          } satisfies StorageChangeRecord);
-        }
-      }
-      for (const [k, prevVal] of this.lastCookieMap.entries()) {
-        if (!nextMap.has(k)) {
-          const [, , name] = k.split('|');
-          this.emit('storage-change', {
-            id: `ck-${++cdpLogSeq}`,
-            timestamp: new Date().toISOString(),
-            storageType: 'cookie',
-            operation: 'remove',
-            url: currentUrl,
-            key: name || k,
-            oldValue: prevVal,
-          } satisfies StorageChangeRecord);
-        }
+      const { nextMap, changes } = diffCookiesToStorageChanges(
+        cookies,
+        this.lastCookieMap,
+        tab.url,
+        () => ++cdpLogSeq,
+      );
+      for (const change of changes) {
+        this.emit('storage-change', change);
       }
       this.lastCookieMap = nextMap;
     } catch {
@@ -626,135 +578,17 @@ export class ChromiumEngine extends EventEmitter {
   }
 
   private async applySettingsToTab(tab: TabSession): Promise<void> {
-    const profile = this.activeProfile;
-    const plugins = this.activePlugins;
-
-    const metrics = resolveProfileDeviceMetrics(profile);
-
-    await tab.cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: metrics.width,
-      height: metrics.height,
-      deviceScaleFactor: metrics.deviceScaleFactor,
-      mobile: metrics.isMobile,
-      screenWidth: metrics.width,
-      screenHeight: metrics.height,
+    await applyTabProfileAndPolicies(tab, {
+      profile: this.activeProfile,
+      plugins: this.activePlugins,
+      scrapeConfig: this.scrapeConfig,
+      scriptMonitorConfig: this.scriptMonitorConfig,
+      interceptorEnabled: this.interceptor.isEnabled(),
+      oauthTokens: this.oauthTokens,
+      mockRules: this.mockRules,
+      proxyHeaderRules: this.proxyHeaderRules,
+      extensions: this.extensions,
     });
-
-    try {
-      await tab.cdp.send('Emulation.setTouchEmulationEnabled', {
-        enabled: metrics.hasTouch,
-        maxTouchPoints: metrics.hasTouch ? 5 : 0,
-      });
-    } catch {
-      // Ignore if touch emulation is unsupported
-    }
-
-    await tab.cdp.send('Emulation.setUserAgentOverride', {
-      userAgent: profile.userAgent,
-      platform: profile.fingerprint.platform,
-      acceptLanguage: profile.fingerprint.languages.join(','),
-    });
-
-    try {
-      await tab.cdp.send('Emulation.setTimezoneOverride', {
-        timezoneId: profile.fingerprint.timezone || 'UTC',
-      });
-    } catch {
-      // Ignore duplicate timezone
-    }
-
-    await tab.cdp.send('Network.setExtraHTTPHeaders', {
-      headers: buildProfileExtraHeaders(profile),
-    });
-
-    try {
-      await tab.cdp.send('Emulation.setCPUThrottlingRate', {
-        rate: clampCpuThrottleRate(profile.throttling?.cpuRate),
-      });
-    } catch {
-      // Ignore if CPU throttling unsupported in older target
-    }
-
-    const netConditions = resolveCdpNetworkConditions(profile.throttling, profile.offlineMode);
-    await tab.cdp.send('Network.emulateNetworkConditions', netConditions);
-
-    // Update privacy + plugin init script
-    if (tab.privacyInitScriptId) {
-      try {
-        await tab.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: tab.privacyInitScriptId });
-      } catch {
-        // Ignore
-      }
-    }
-    const privacyScript = buildPrivacyInitScript(profile, plugins);
-    const addedPrivacy = await tab.cdp.send<{ identifier?: string }>('Page.addScriptToEvaluateOnNewDocument', {
-      source: privacyScript,
-    });
-    tab.privacyInitScriptId = addedPrivacy?.identifier || null;
-
-    // Update runtime telemetry + script guard init script
-    if (tab.telemetryScriptId) {
-      try {
-        await tab.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: tab.telemetryScriptId });
-      } catch {
-        // Ignore
-      }
-    }
-    const telemetryScript = buildRuntimeTelemetryScript(this.scrapeConfig, this.scriptMonitorConfig);
-    const addedTelemetry = await tab.cdp.send<{ identifier?: string }>('Page.addScriptToEvaluateOnNewDocument', {
-      source: telemetryScript,
-    });
-    tab.telemetryScriptId = addedTelemetry?.identifier || null;
-
-    // Update Chromium extensions init script
-    if (tab.extensionScriptId) {
-      try {
-        await tab.cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: tab.extensionScriptId });
-      } catch {
-        // Ignore
-      }
-      tab.extensionScriptId = null;
-    }
-    const extScript = buildExtensionInitScripts(this.extensions);
-    if (extScript) {
-      const addedExt = await tab.cdp.send<{ identifier?: string }>('Page.addScriptToEvaluateOnNewDocument', {
-        source: extScript,
-      });
-      tab.extensionScriptId = addedExt?.identifier || null;
-    }
-
-    // Enable or disable CDP Fetch for Request Interceptor, Mock Rules, OAuth Vault, Persistent Headers, or Script URL blocking
-    const hasActiveOAuth = this.oauthTokens.some((t) => t.enabled && t.accessToken.trim().length > 0);
-    const hasActiveMock = this.mockRules.some((r) => r.enabled && r.urlPattern.trim().length > 0);
-    const hasActiveProxyHeaders = this.proxyHeaderRules.some((r) => r.enabled && r.name.trim().length > 0);
-    try {
-      if (this.interceptor.isEnabled() || hasActiveOAuth || hasActiveMock || hasActiveProxyHeaders) {
-        await tab.cdp.send('Fetch.enable', {
-          patterns: [{ urlPattern: '*', requestStage: 'Request' }],
-        });
-      } else if (this.scriptMonitorConfig.enabled && this.scriptMonitorConfig.blockedUrlPatterns.length > 0) {
-        await tab.cdp.send('Fetch.enable', {
-          patterns: [{ urlPattern: '*', requestStage: 'Request', resourceType: 'Script' }],
-        });
-      } else {
-        await tab.cdp.send('Fetch.disable');
-      }
-    } catch {
-      // Ignore if Fetch wasn't enabled
-    }
-
-    // Keep CDP Network response body buffer large enough for the user's configured max-per-asset MB limit
-    try {
-      const configuredMaxBytes = resolveMaxAssetSizeBytes(this.scrapeConfig);
-      const maxResourceBufferSize = Math.min(256 * 1024 * 1024, Math.max(10 * 1024 * 1024, configuredMaxBytes));
-      const maxTotalBufferSize = Math.min(512 * 1024 * 1024, Math.max(50 * 1024 * 1024, maxResourceBufferSize * 2));
-      await tab.cdp.send('Network.enable', {
-        maxResourceBufferSize,
-        maxTotalBufferSize,
-      });
-    } catch {
-      // Ignore if tab is closing
-    }
   }
 
   public async setThrottling(throttling: ThrottlingConfig): Promise<void> {

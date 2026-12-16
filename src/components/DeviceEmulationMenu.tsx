@@ -1,13 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  ChevronDown,
-  Pencil,
-  Plus,
-  Search,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ChevronDown, Plus, Search, X } from 'lucide-react';
 import {
   DEVICE_CATEGORIES,
   applyDevicePresetToProfile,
@@ -19,6 +11,7 @@ import {
 } from '../shared/devices';
 import type { BrowserProfile, DeviceCategory, DevicePreset } from '../shared/types';
 import { CustomDevicePresetForm } from './CustomDevicePresetForm';
+import { DevicePresetCard } from './DevicePresetCard';
 import { DeviceThumbnailPreview } from './DeviceThumbnailPreview';
 
 interface DeviceEmulationMenuProps {
@@ -380,87 +373,20 @@ export const DeviceEmulationMenu: React.FC<DeviceEmulationMenuProps> = ({
                       </div>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {section.items.map((preset) => {
-                          const isSelected = matchedDevice?.id === preset.id;
-                          return (
-                            <div
-                              key={preset.id}
-                              className={`flex items-center gap-2 p-2 border transition-colors ${
-                                isSelected
-                                  ? 'border-[var(--accent)] bg-[var(--accent-dim)]'
-                                  : 'border-[var(--border)] bg-[var(--surface)] hover:border-[var(--accent)]'
-                              }`}
-                            >
-                              <button
-                                type="button"
-                                disabled={busyId !== null}
-                                data-testid={`device-menu-option-${preset.id}`}
-                                onClick={() => void handleSelectPreset(preset)}
-                                className="flex items-center gap-2.5 flex-1 min-w-0 text-left focus-visible:outline-none"
-                              >
-                                <DeviceThumbnailPreview
-                                  width={preset.width}
-                                  height={preset.height}
-                                  category={preset.category}
-                                  foldVariant={preset.foldVariant}
-                                  isCustom={preset.isCustom}
-                                  active={isSelected}
-                                  size="sm"
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5">
-                                    <span className="text-xs font-bold text-[var(--ink)] truncate">
-                                      {preset.name}
-                                    </span>
-                                    {isSelected && (
-                                      <Check
-                                        className="w-3.5 h-3.5 text-[var(--accent)] shrink-0"
-                                        aria-hidden="true"
-                                      />
-                                    )}
-                                  </div>
-                                  <div className="mt-0.5 font-mono text-[10px] text-[var(--ink-muted)] tabular-nums truncate">
-                                    {preset.width}×{preset.height} · @{preset.deviceScaleFactor}x ·{' '}
-                                    {preset.hasTouch ? 'Touch' : 'Pointer'}
-                                  </div>
-                                  <div className="font-mono text-[10px] text-[var(--ink-faint)] truncate">
-                                    {preset.isCustom
-                                      ? `Custom ${preset.category} · ${preset.platform}`
-                                      : `${preset.os} · ${preset.browser}`}
-                                  </div>
-                                </div>
-                              </button>
-
-                              {preset.isCustom && (
-                                <div className="flex flex-col gap-1 shrink-0">
-                                  <button
-                                    type="button"
-                                    disabled={busyId !== null}
-                                    aria-label={`Edit custom preset ${preset.name}`}
-                                    data-testid={`edit-custom-preset-${preset.id}`}
-                                    onClick={() => {
-                                      setEditingPreset(preset);
-                                      setFormMode('edit');
-                                    }}
-                                    className="p-1 border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink-muted)] hover:text-[var(--ink)] hover:border-[var(--accent)]"
-                                  >
-                                    <Pencil className="w-3 h-3" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busyId !== null}
-                                    aria-label={`Delete custom preset ${preset.name}`}
-                                    data-testid={`delete-custom-preset-${preset.id}`}
-                                    onClick={() => void handleDeleteCustom(preset)}
-                                    className="p-1 border border-[var(--border)] bg-[var(--surface-elevated)] text-[var(--ink-muted)] hover:text-red-500 hover:border-red-500/60"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
+                        {section.items.map((preset) => (
+                          <DevicePresetCard
+                            key={preset.id}
+                            preset={preset}
+                            selected={matchedDevice?.id === preset.id}
+                            busy={busyId !== null}
+                            onSelect={(selectedPreset) => void handleSelectPreset(selectedPreset)}
+                            onEdit={(selectedPreset) => {
+                              setEditingPreset(selectedPreset);
+                              setFormMode('edit');
+                            }}
+                            onDelete={(selectedPreset) => void handleDeleteCustom(selectedPreset)}
+                          />
+                        ))}
                       </div>
                     )}
                   </div>

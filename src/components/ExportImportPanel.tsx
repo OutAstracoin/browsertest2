@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Download, FileArchive, FileJson, FileTerminal, Upload } from 'lucide-react';
 import type { ExportBundle } from '../shared/types';
+import { triggerClientDownload } from '../utils/apiClient';
 
 interface ExportImportPanelProps {
   networkLogCount: number;
@@ -31,13 +32,11 @@ export const ExportImportPanel: React.FC<ExportImportPanelProps> = ({
     try {
       const bundle = await onExport(encrypted ? exportPassphrase : undefined);
       const json = JSON.stringify(bundle, null, 2);
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = encrypted ? 'prismqa-encrypted-bundle.json' : 'prismqa-workspace-config.json';
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerClientDownload(
+        json,
+        encrypted ? 'prismqa-encrypted-bundle.json' : 'prismqa-workspace-config.json',
+        'application/json',
+      );
       setStatusMsg(encrypted ? 'Exported AES-256-GCM encrypted bundle.' : 'Exported workspace JSON configuration.');
     } catch (err) {
       setStatusMsg(err instanceof Error ? err.message : 'Export failed');

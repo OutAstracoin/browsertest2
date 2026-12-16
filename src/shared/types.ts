@@ -242,6 +242,8 @@ export interface NetworkLogEntry {
   responseBodySnippet?: string;
   blocked?: boolean;
   pluginTags?: string[];
+  protocol?: 'http/1.1' | 'h2' | 'ws' | 'wss' | 'connect';
+  mitmInspected?: boolean;
 }
 
 export interface ConsoleLogEntry {
@@ -392,6 +394,101 @@ export interface WorkspaceSnapshot {
   mockRules?: MockRule[];
   proxyHeaderRules?: ProxyHeaderRule[];
   customDevicePresets?: DevicePreset[];
+  matchReplaceRules?: MatchReplaceRule[];
+  bcheckScripts?: BCheckScript[];
+  proxyMitmConfig?: ProxyMitmConfig;
+}
+
+export type MatchReplaceTarget =
+  | 'request-header'
+  | 'request-body'
+  | 'request-url'
+  | 'response-header'
+  | 'response-body';
+
+export interface MatchReplaceRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  target: MatchReplaceTarget;
+  urlPattern: string;
+  match: string;
+  replace: string;
+  isRegex: boolean;
+  caseSensitive: boolean;
+  comment?: string;
+  updatedAt: string;
+}
+
+export interface BCheckScript {
+  id: string;
+  name: string;
+  enabled: boolean;
+  script: string;
+  updatedAt: string;
+}
+
+export interface ProxyMitmConfig {
+  mitmEnabled: boolean;
+  http2Enabled: boolean;
+  wsProxyEnabled: boolean;
+}
+
+export interface ProxyCaInfo {
+  commonName: string;
+  fingerprintSha256: string;
+  validFrom: string;
+  validTo: string;
+  certPath: string;
+  cachedLeafHosts: string[];
+  proxyPort?: number;
+  mitmConfig?: ProxyMitmConfig;
+  mitmEnabled?: boolean;
+  http2Enabled?: boolean;
+  wsProxyEnabled?: boolean;
+}
+
+export interface ProjectDbAnnotation {
+  id: string;
+  targetType: 'http' | 'ws' | 'sitemap';
+  targetId: string;
+  label: string;
+  color: 'amber' | 'emerald' | 'sky' | 'red' | 'violet';
+  note: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectSiteMapNode {
+  host: string;
+  path: string;
+  method: string;
+  lastStatus: number;
+  hitCount: number;
+  contentType: string;
+  firstSeen: string;
+  lastSeen: string;
+}
+
+export interface ProjectDbStats {
+  dbFileName: string;
+  dbSizeBytes: number;
+  httpTransactionCount: number;
+  wsFrameCount: number;
+  siteMapNodeCount: number;
+  annotationCount: number;
+  ftsIndexedCount: number;
+  lastUpdatedAt: string | null;
+}
+
+export interface ProjectDbSearchHit extends NetworkLogEntry {
+  annotation?: ProjectDbAnnotation;
+}
+
+export interface ProjectDbSearchResult {
+  queryTimeMs: number;
+  totalMatched: number;
+  items: ProjectDbSearchHit[];
 }
 
 export interface OAuthTokenEntry {

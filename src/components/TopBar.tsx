@@ -4,6 +4,9 @@ import { Video, Square } from 'lucide-react';
 export type WorkbenchTab =
   | 'browser'
   | 'console'
+  | 'matchreplace'
+  | 'bchecks'
+  | 'projectdb'
   | 'security'
   | 'fuzzer'
   | 'mockrules'

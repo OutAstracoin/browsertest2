@@ -117,3 +117,56 @@ test('extractGraphQLTraffic parses POST JSON, batch payloads, and GET query para
   assert.equal(extracted[1].operationType, 'query');
   assert.equal(extracted[1].operationName, 'Ping');
 });
+
+test('extractGraphQLTraffic handles batch arrays, application/graphql, invalid variables, and GraphQL response errors', () => {
+  const base: Omit<NetworkLogEntry, 'id' | 'method' | 'url' | 'path' | 'requestBody' | 'requestHeaders' | 'responseBodySnippet'> = {
+    timestamp: new Date().toISOString(),
+    host: '127.0.0.1:3000',
+    status: 200,
+    statusText: 'OK',
+    type: 'xhr',
+    source: 'proxy',
+    route: 'Middleman Direct',
+    durationMs: 9,
+    sizeBytes: 180,
+    responseHeaders: { 'content-type': 'application/json' },
+  };
+
+  const extracted = extractGraphQLTraffic([
+    {
+      ...base,
+      id: 'gql-batch',
+      method: 'POST',
+      url: 'http://127.0.0.1:3000/graphql',
+      path: '/graphql',
+      requestHeaders: { 'content-type': 'application/json' },
+      requestBody: JSON.stringify([
+        { query: 'query First { viewer { id } }' },
+        { query: 'query Second($id: ID!) { item(id: $id) { name } }', variables: '{bad-json' },
+      ]),
+      responseBodySnippet: JSON.stringify({ errors: [{ message: 'Unauthorized field' }] }),
+    },
+    {
+      ...base,
+      id: 'gql-raw',
+      method: 'POST',
+      url: 'http://127.0.0.1:3000/graphql',
+      path: '/graphql',
+      requestHeaders: { 'content-type': 'application/graphql' },
+      requestBody: 'query RawDoc { primary: catalog { ...ItemFields } } fragment ItemFields on Item { id }',
+      responseBodySnippet: '{"data":{"primary":[]}}',
+    },
+  ]);
+
+  assert.equal(extracted.length, 3);
+  assert.equal(extracted[0].batchSize, 2);
+  assert.equal(extracted[0].batchIndex, 0);
+  assert.deepEqual(extracted[0].responseErrors, ['Unauthorized field']);
+  assert.equal(extracted[1].batchIndex, 1);
+  assert.equal(extracted[1].validation.valid, false);
+  assert.ok(extracted[1].variablesError);
+  assert.equal(extracted[2].validation.valid, true);
+  assert.equal(extracted[2].validation.fragmentCount, 1);
+  assert.ok(extracted[2].validation.rootFields.includes('catalog'));
+});
+

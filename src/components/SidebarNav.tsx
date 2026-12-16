@@ -25,6 +25,9 @@ import {
   ShieldAlert,
   Terminal,
   Zap,
+  Replace,
+  FileSearch,
+  HardDrive,
 } from 'lucide-react';
 import type { WorkbenchTab } from './TopBar';
 import type { BrowserProfile, VaultStateSummary } from '../shared/types';
@@ -42,6 +45,8 @@ interface SidebarNavProps {
   onToggleOfflineMode: () => void;
   networkCount: number;
   consoleCount: number;
+  matchReplaceCount: number;
+  bchecksCount: number;
   mockRulesCount: number;
   graphqlCount: number;
   wsFramesCount: number;
@@ -57,6 +62,9 @@ interface SidebarNavProps {
 
 const NAV_ITEMS: Array<{ id: WorkbenchTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
   { id: 'browser', label: 'Browser & Proxy', icon: Globe },
+  { id: 'matchreplace', label: 'Match & Replace', icon: Replace },
+  { id: 'bchecks', label: 'BChecks Editor', icon: FileSearch },
+  { id: 'projectdb', label: 'Project DB & Proxy', icon: HardDrive },
   { id: 'console', label: 'Console Terminal', icon: Terminal },
   { id: 'security', label: 'Security Scan', icon: ShieldAlert },
   { id: 'fuzzer', label: 'API Fuzzer', icon: Zap },
@@ -90,6 +98,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   onToggleOfflineMode,
   networkCount,
   consoleCount,
+  matchReplaceCount,
+  bchecksCount,
   mockRulesCount,
   graphqlCount,
   wsFramesCount,
@@ -150,6 +160,8 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               const active = activeTab === item.id;
               let countText: string | null = null;
               if (item.id === 'browser' && networkCount > 0) countText = String(networkCount);
+              else if (item.id === 'matchreplace' && matchReplaceCount > 0) countText = String(matchReplaceCount);
+              else if (item.id === 'bchecks' && bchecksCount > 0) countText = String(bchecksCount);
               else if (item.id === 'console' && consoleCount > 0) countText = String(consoleCount);
               else if (item.id === 'mockrules' && mockRulesCount > 0) countText = String(mockRulesCount);
               else if (item.id === 'graphql' && graphqlCount > 0) countText = String(graphqlCount);

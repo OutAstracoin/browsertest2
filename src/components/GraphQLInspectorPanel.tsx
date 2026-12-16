@@ -2,20 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Braces,
-  Check,
   CheckCircle2,
-  Copy,
   FlaskConical,
   Search,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import { networkEntryToCurlBash } from '../shared/curl';
+import type { GraphQLOperationKind, ParsedGraphQLTrafficItem } from '../shared/graphql';
+import { copyTextToClipboard } from '../utils/clipboard';
 import {
-  parseAndValidateGraphQL,
-  type GraphQLOperationKind,
-  type ParsedGraphQLTrafficItem,
-} from '../shared/graphql';
+  DEFAULT_AD_HOC_QUERY,
+  DEFAULT_AD_HOC_VARS,
+  GraphQLAdHocValidator,
+  graphqlOpKindClass,
+} from './GraphQLAdHocValidator';
+import { GraphQLOperationDetailPane } from './GraphQLOperationDetailPane';
 
 interface GraphQLInspectorPanelProps {
   operations: ParsedGraphQLTrafficItem[];
@@ -23,44 +25,6 @@ interface GraphQLInspectorPanelProps {
   onNotify: (msg: string) => void;
   onOpenSandboxLab?: () => void;
   onClearNetwork?: () => void;
-}
-
-const DEFAULT_AD_HOC_QUERY = `query InspectCatalog($category: String) {
-  catalog(category: $category) {
-    id
-    name
-    sku
-    price
-  }
-}`;
-
-const DEFAULT_AD_HOC_VARS = `{
-  "category": "Hardware"
-}`;
-
-async function copyTextWithFallback(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fallback below
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 export const GraphQLInspectorPanel: React.FC<GraphQLInspectorPanelProps> = ({
@@ -119,32 +83,8 @@ export const GraphQLInspectorPanel: React.FC<GraphQLInspectorPanelProps> = ({
     return { total: operations.length, queries, mutations, subscriptions, invalid };
   }, [operations]);
 
-  const adHocParsed = useMemo(() => {
-    let varsObj: Record<string, unknown> | null = null;
-    let varsError: string | null = null;
-    const trimmedVars = adHocVarsText.trim();
-    if (trimmedVars) {
-      try {
-        const parsed = JSON.parse(trimmedVars) as unknown;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          varsError = 'Variables JSON must be an object.';
-        } else {
-          varsObj = parsed as Record<string, unknown>;
-        }
-      } catch (err) {
-        varsError = err instanceof Error ? err.message : 'Invalid Variables JSON';
-      }
-    }
-    const validation = parseAndValidateGraphQL(adHocQuery, varsObj, null);
-    if (varsError) {
-      validation.valid = false;
-      validation.errors = [`Variables JSON error: ${varsError}`, ...validation.errors];
-    }
-    return validation;
-  }, [adHocQuery, adHocVarsText]);
-
   const handleCopyCurl = async (item: ParsedGraphQLTrafficItem) => {
-    await copyTextWithFallback(networkEntryToCurlBash(item.sourceEntry));
+    await copyTextToClipboard(networkEntryToCurlBash(item.sourceEntry));
     setCopiedId(item.id);
     onNotify('Copied GraphQL request as cURL (bash).');
     window.setTimeout(() => {
@@ -156,13 +96,6 @@ export const GraphQLInspectorPanel: React.FC<GraphQLInspectorPanelProps> = ({
     setAdHocQuery(item.query);
     setAdHocVarsText(item.variables ? JSON.stringify(item.variables, null, 2) : '{}');
     setValidatorOpen(true);
-  };
-
-  const opKindClass = (kind: GraphQLOperationKind) => {
-    if (kind === 'mutation') return 'border-amber-500/50 bg-amber-500/10 text-amber-500';
-    if (kind === 'subscription') return 'border-purple-500/50 bg-purple-500/10 text-purple-400';
-    if (kind === 'query') return 'border-sky-500/50 bg-sky-500/10 text-sky-400';
-    return 'border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink-muted)]';
   };
 
   return (
@@ -283,87 +216,14 @@ export const GraphQLInspectorPanel: React.FC<GraphQLInspectorPanelProps> = ({
         </div>
       </div>
 
-      {/* Live Ad-Hoc GraphQL Parser & Validator */}
       {validatorOpen && (
-        <section
-          aria-label="Ad-hoc GraphQL Parser and Validator"
-          className={`${
-            compact ? 'border-b border-[var(--border)]' : 'border-2 border-[var(--border-strong)]'
-          } bg-[var(--surface)] p-4 space-y-3`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-mono text-xs font-bold uppercase text-[var(--ink)]">
-              Live GraphQL Document Parser & Validator
-            </div>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-              <span className={`px-2 py-0.5 border uppercase font-bold ${opKindClass(adHocParsed.operationType)}`}>
-                {adHocParsed.operationType}
-              </span>
-              <span className="text-[var(--ink-muted)] tabular-nums">
-                Depth {adHocParsed.maxDepth} · Fields: {adHocParsed.rootFields.join(', ') || 'none'}
-              </span>
-              {adHocParsed.valid ? (
-                <span className="inline-flex items-center gap-1 text-emerald-500 font-bold">
-                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Syntax & Variables Valid</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-red-500 font-bold">
-                  <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{adHocParsed.errors.length} Validation Error(s)</span>
-                </span>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-            <div className="lg:col-span-7">
-              <label htmlFor="gql-adhoc-query" className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                GraphQL Operation Document
-              </label>
-              <textarea
-                id="gql-adhoc-query"
-                rows={6}
-                value={adHocQuery}
-                onChange={(e) => setAdHocQuery(e.target.value)}
-                className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] p-2.5 font-mono text-xs text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <div className="lg:col-span-5 space-y-2">
-              <div>
-                <label htmlFor="gql-adhoc-vars" className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                  Variables JSON
-                </label>
-                <textarea
-                  id="gql-adhoc-vars"
-                  rows={4}
-                  value={adHocVarsText}
-                  onChange={(e) => setAdHocVarsText(e.target.value)}
-                  className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] p-2.5 font-mono text-xs text-[var(--ink)] focus:outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-
-              {adHocParsed.errors.length > 0 && (
-                <div
-                  data-testid="gql-adhoc-errors"
-                  className="p-2.5 border border-red-500/40 bg-red-500/10 font-mono text-[11px] text-red-400 space-y-1"
-                >
-                  {adHocParsed.errors.map((err, idx) => (
-                    <div key={idx}>• {err}</div>
-                  ))}
-                </div>
-              )}
-
-              {adHocParsed.warnings.length > 0 && (
-                <div className="p-2.5 border border-amber-500/40 bg-amber-500/10 font-mono text-[11px] text-amber-400 space-y-1">
-                  {adHocParsed.warnings.map((warn, idx) => (
-                    <div key={idx}>! {warn}</div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
+        <GraphQLAdHocValidator
+          compact={compact}
+          query={adHocQuery}
+          varsText={adHocVarsText}
+          onQueryChange={setAdHocQuery}
+          onVarsTextChange={setAdHocVarsText}
+        />
       )}
 
       {/* Captured GraphQL Traffic Split View */}
@@ -423,7 +283,7 @@ export const GraphQLInspectorPanel: React.FC<GraphQLInspectorPanelProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2 mb-1">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <span className={`px-1.5 py-0.5 border text-[10px] font-bold uppercase ${opKindClass(item.operationType)}`}>
+                        <span className={`px-1.5 py-0.5 border text-[10px] font-bold uppercase ${graphqlOpKindClass(item.operationType)}`}>
                           {item.operationType}
                         </span>
                         <span className="font-bold text-[var(--ink)] truncate">
@@ -473,134 +333,13 @@ export const GraphQLInspectorPanel: React.FC<GraphQLInspectorPanelProps> = ({
             </div>
 
             {activeItem && (
-              <div
-                className={`${
-                  compact ? 'max-h-72' : 'max-h-[540px]'
-                } lg:col-span-7 overflow-auto p-3.5 space-y-3 bg-[var(--surface-deep)] text-xs font-mono`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className={`px-2 py-0.5 border text-[10px] font-bold uppercase ${opKindClass(activeItem.operationType)}`}>
-                      {activeItem.operationType}
-                    </span>
-                    <span className="font-bold text-[var(--ink)] truncate">
-                      {activeItem.operationName || '<anonymous operation>'}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => loadIntoValidator(activeItem)}
-                      className="px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)] text-[11px] text-[var(--ink)] uppercase"
-                    >
-                      Edit in Validator
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyCurl(activeItem)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] uppercase ${
-                        copiedId === activeItem.id
-                          ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-500 font-bold'
-                          : 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--ink)] font-bold hover:bg-[var(--accent)] hover:text-[var(--accent-ink)]'
-                      }`}
-                    >
-                      {copiedId === activeItem.id ? (
-                        <>
-                          <Check className="w-3 h-3" aria-hidden="true" />
-                          <span>Copied cURL</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" aria-hidden="true" />
-                          <span>Copy cURL (bash)</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Validation Status Banner */}
-                <div
-                  className={`p-2.5 border text-[11px] space-y-1 ${
-                    !activeItem.validation.valid || activeItem.responseErrors.length > 0
-                      ? 'border-red-500/40 bg-red-500/10 text-red-400'
-                      : activeItem.validation.warnings.length > 0
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-400'
-                  }`}
-                >
-                  <div className="font-bold">
-                    {activeItem.validation.valid && activeItem.responseErrors.length === 0
-                      ? 'Validation Passed — Document structure & variable bindings verified'
-                      : 'Validation / Execution Issues Detected'}
-                  </div>
-                  {activeItem.validation.errors.map((err, idx) => (
-                    <div key={`err-${idx}`}>• Syntax/Binding Error: {err}</div>
-                  ))}
-                  {activeItem.responseErrors.map((err, idx) => (
-                    <div key={`rerr-${idx}`}>• Server GraphQL Error: {err}</div>
-                  ))}
-                  {activeItem.validation.warnings.map((warn, idx) => (
-                    <div key={`warn-${idx}`}>! Warning: {warn}</div>
-                  ))}
-                </div>
-
-                {/* Metadata Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                  <div className="p-2 border border-[var(--border)] bg-[var(--surface)]">
-                    <div className="text-[10px] text-[var(--ink-faint)] uppercase">Root Fields</div>
-                    <div className="font-bold text-[var(--ink)] truncate">
-                      {activeItem.validation.rootFields.join(', ') || '—'}
-                    </div>
-                  </div>
-                  <div className="p-2 border border-[var(--border)] bg-[var(--surface)]">
-                    <div className="text-[10px] text-[var(--ink-faint)] uppercase">Selection Depth</div>
-                    <div className="font-bold text-[var(--ink)] tabular-nums">{activeItem.validation.maxDepth}</div>
-                  </div>
-                  <div className="p-2 border border-[var(--border)] bg-[var(--surface)]">
-                    <div className="text-[10px] text-[var(--ink-faint)] uppercase">Variables Declared</div>
-                    <div className="font-bold text-[var(--ink)] truncate">
-                      {activeItem.validation.definedVariables.map((v) => `$${v}`).join(', ') || 'None'}
-                    </div>
-                  </div>
-                  <div className="p-2 border border-[var(--border)] bg-[var(--surface)]">
-                    <div className="text-[10px] text-[var(--ink-faint)] uppercase">HTTP Status</div>
-                    <div className="font-bold text-[var(--ink)] tabular-nums">
-                      {activeItem.status} ({activeItem.durationMs}ms)
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="text-[10px] uppercase text-[var(--ink-muted)] font-bold mb-1">
-                    Parsed Query / Mutation Document
-                  </div>
-                  <pre className="p-2.5 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink)] whitespace-pre-wrap">
-                    {activeItem.query}
-                  </pre>
-                </div>
-
-                <div>
-                  <div className="text-[10px] uppercase text-[var(--ink-muted)] font-bold mb-1">
-                    Parsed Variables JSON
-                  </div>
-                  <pre className="p-2.5 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink-muted)]">
-                    {activeItem.variables ? JSON.stringify(activeItem.variables, null, 2) : '{}'}
-                  </pre>
-                </div>
-
-                {activeItem.responseSnippet && (
-                  <div>
-                    <div className="text-[10px] uppercase text-[var(--ink-muted)] font-bold mb-1">
-                      Response Payload Preview
-                    </div>
-                    <pre className="p-2.5 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink-muted)] max-h-40">
-                      {activeItem.responseSnippet}
-                    </pre>
-                  </div>
-                )}
-              </div>
+              <GraphQLOperationDetailPane
+                activeItem={activeItem}
+                compact={compact}
+                copiedId={copiedId}
+                onEditInValidator={loadIntoValidator}
+                onCopyCurl={handleCopyCurl}
+              />
             )}
           </div>
         )}

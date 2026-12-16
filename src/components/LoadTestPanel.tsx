@@ -1,14 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
-  ChevronDown,
-  ChevronRight,
   Download,
   FileSpreadsheet,
   FileText,
   Gauge,
   Play,
-  Plus,
   RotateCcw,
   Save,
   Square,
@@ -32,6 +29,8 @@ import type {
 } from '../shared/types';
 import { triggerClientBlobDownload, triggerClientDownload } from '../utils/apiClient';
 import { LoadTestLiveCharts } from './LoadTestLiveCharts';
+import { LoadTestResultsBreakdown } from './LoadTestResultsBreakdown';
+import { LoadTestTargetsSection } from './LoadTestTargetsSection';
 
 interface LoadTestPanelProps {
   suites: LoadTestSuite[];
@@ -46,8 +45,6 @@ interface LoadTestPanelProps {
   onClearHistory: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
-
-const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'];
 
 interface LoadProfilePreset {
   id: string;
@@ -97,9 +94,7 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
           targets: [],
         },
   );
-  const [expandedTargetId, setExpandedTargetId] = useState<string | null>(null);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
-  const [sampleFilter, setSampleFilter] = useState<'all' | '2xx' | '429' | 'errors'>('all');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<boolean>(false);
 
@@ -153,7 +148,7 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
     onNotify(`Imported ${imported.length} recorded HTTP request${imported.length === 1 ? '' : 's'} into replay queue.`);
   };
 
-  const handleAddTarget = () => {
+  const handleAddTarget = (): string => {
     const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:3000';
     const next: LoadTestRequestTarget = {
       id: `tgt-${Date.now()}`,
@@ -164,7 +159,7 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
       enabled: true,
     };
     setConfig((prev) => ({ ...prev, targets: [...prev.targets, next] }));
-    setExpandedTargetId(next.id);
+    return next.id;
   };
 
   const updateTarget = (id: string, patch: Partial<LoadTestRequestTarget>) => {
@@ -247,20 +242,6 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
       setErrorMsg(err instanceof Error ? err.message : 'Failed to export PDF report.');
     }
   };
-
-  const filteredSamples = useMemo(() => {
-    if (!displayRun) return [];
-    const list = displayRun.recentSamples || [];
-    if (sampleFilter === '2xx') return list.filter((s) => s.status >= 200 && s.status < 300);
-    if (sampleFilter === '429') return list.filter((s) => s.status === 429 || s.rateLimited);
-    if (sampleFilter === 'errors') return list.filter((s) => s.status === 0 || (s.status >= 400 && s.status !== 429) || Boolean(s.error));
-    return list;
-  }, [displayRun, sampleFilter]);
-
-  const maxBucketCount = useMemo(() => {
-    if (!displayRun) return 1;
-    return Math.max(1, ...displayRun.latencyBuckets.map((b) => b.count));
-  }, [displayRun]);
 
   const enabledTargetCount = config.targets.filter((t) => t.enabled).length;
   const progressPct =
@@ -790,394 +771,22 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
       )}
 
       {/* Replay Queue Targets */}
-      <section className="panel-chrome p-5 space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-mono text-xs uppercase tracking-wider font-bold text-[var(--ink)]">Replay Targets</h2>
-            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-              Workers cycle round-robin across enabled targets. Public URLs and local sandbox routes are permitted.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleAddTarget}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-elevated)] font-mono text-[11px] text-[var(--ink)] hover:border-[var(--accent)] whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Add Target</span>
-          </button>
-        </div>
-
-        {config.targets.length === 0 ? (
-          <div className="py-8 text-center border border-dashed border-[var(--border-strong)] space-y-2">
-            <p className="font-mono text-xs text-[var(--ink-muted)]">
-              No HTTP targets in the replay queue yet. Import captured proxy requests or add a target endpoint.
-            </p>
-            <div className="flex items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={handleImportRecordedTraffic}
-                className="px-3 py-1.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-mono text-[11px] font-bold uppercase"
-              >
-                Import Recorded HTTP
-              </button>
-              <button
-                type="button"
-                onClick={handleAddTarget}
-                className="px-3 py-1.5 border border-[var(--border-strong)] bg-[var(--surface-elevated)] font-mono text-[11px] text-[var(--ink)]"
-              >
-                Add Target
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border)] border border-[var(--border-strong)] overflow-hidden">
-            {config.targets.map((target) => {
-              const expanded = expandedTargetId === target.id;
-              return (
-                <div key={target.id} className="bg-[var(--surface-deep)]">
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 px-3 py-2">
-                    <input
-                      type="checkbox"
-                      checked={target.enabled}
-                      aria-label={`Enable ${target.name}`}
-                      onChange={(e) => updateTarget(target.id, { enabled: e.target.checked })}
-                      className="accent-[var(--accent)] shrink-0"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setExpandedTargetId(expanded ? null : target.id)}
-                      aria-label={`Toggle details for ${target.name}`}
-                      className="p-1 text-[var(--ink-muted)] hover:text-[var(--ink)] shrink-0"
-                    >
-                      {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                    </button>
-                    <select
-                      value={target.method}
-                      onChange={(e) => updateTarget(target.id, { method: e.target.value })}
-                      className="border border-[var(--border-strong)] bg-[var(--surface)] px-2 py-1 text-xs font-mono font-bold text-[var(--ink)] rounded-none shrink-0"
-                    >
-                      {HTTP_METHODS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      value={target.url}
-                      onChange={(e) => updateTarget(target.id, { url: e.target.value })}
-                      placeholder="https://example.com/api/resource"
-                      className="flex-1 min-w-[200px] border border-[var(--border-strong)] bg-[var(--surface)] px-2.5 py-1 text-xs font-mono text-[var(--ink)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeTarget(target.id)}
-                      aria-label={`Remove ${target.url}`}
-                      className="p-1.5 text-[var(--ink-muted)] hover:text-red-500 shrink-0"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  {expanded && (
-                    <div className="px-4 pb-3 pt-2 grid grid-cols-1 md:grid-cols-2 gap-3 border-t border-[var(--border)] bg-[var(--sidebar-bg)]">
-                      <div>
-                        <label className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                          Headers (JSON object)
-                        </label>
-                        <textarea
-                          rows={3}
-                          defaultValue={JSON.stringify(target.headers || {}, null, 2)}
-                          onBlur={(e) => {
-                            try {
-                              const parsed = JSON.parse(e.target.value) as Record<string, string>;
-                              if (parsed && typeof parsed === 'object') {
-                                updateTarget(target.id, { headers: parsed });
-                              }
-                            } catch {
-                              // Keep existing headers if invalid JSON
-                            }
-                          }}
-                          className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] p-2 text-xs font-mono text-[var(--ink)]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                          Request Body (POST/PUT/PATCH)
-                        </label>
-                        <textarea
-                          rows={3}
-                          value={target.body || ''}
-                          onChange={(e) => updateTarget(target.id, { body: e.target.value })}
-                          placeholder='{"action":"ping"}'
-                          className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] p-2 text-xs font-mono text-[var(--ink)]"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <LoadTestTargetsSection
+        targets={config.targets}
+        onImportRecordedTraffic={handleImportRecordedTraffic}
+        onAddTarget={handleAddTarget}
+        onUpdateTarget={updateTarget}
+        onRemoveTarget={removeTarget}
+      />
 
       {/* Detailed Run Breakdown Tables & History */}
       {displayRun && (
-        <div className="space-y-4">
-          {/* Status Breakdown + Latency Histogram */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="panel-chrome p-5 space-y-3">
-              <h3 className="font-mono text-xs uppercase tracking-wider font-bold text-[var(--ink)]">HTTP Status Breakdown</h3>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                {Object.entries(displayRun.statusCounts)
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([code, count]) => {
-                    const is429 = code === '429';
-                    const isErr = code === 'ERR' || code.startsWith('5');
-                    const is2xx = code.startsWith('2');
-                    return (
-                      <div
-                        key={code}
-                        className="px-3 py-2.5 border border-[var(--border-strong)] bg-[var(--surface-deep)] flex items-center justify-between gap-2"
-                      >
-                        <span
-                          className={`text-xs font-mono font-bold ${
-                            is429
-                              ? 'text-amber-500'
-                              : isErr
-                                ? 'text-red-500'
-                                : is2xx
-                                  ? 'text-emerald-500'
-                                  : 'text-[var(--ink)]'
-                          }`}
-                        >
-                          {code === '429' ? '429 Limited' : code === '200' ? '200 OK' : code}
-                        </span>
-                        <span className="text-sm font-bold font-mono tabular-nums text-[var(--ink)]">
-                          {count}
-                        </span>
-                      </div>
-                    );
-                  })}
-              </div>
-            </section>
-
-            <section className="panel-chrome p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-mono text-xs uppercase tracking-wider font-bold text-[var(--ink)]">Response Latency Distribution</h3>
-                <span className="text-xs font-mono tabular-nums text-[var(--ink-muted)]">avg {displayRun.avgMs} ms</span>
-              </div>
-              <div className="space-y-2">
-                {displayRun.latencyBuckets.map((bucket) => {
-                  const pct = Math.round((bucket.count / maxBucketCount) * 100);
-                  return (
-                    <div key={bucket.label} className="grid grid-cols-[72px_1fr_44px] items-center gap-3 text-xs">
-                      <span className="font-mono text-[var(--ink-muted)] tabular-nums">{bucket.label}</span>
-                      <div className="h-2.5 bg-[var(--surface-deep)] border border-[var(--border)] overflow-hidden">
-                        <div
-                          className="h-full bg-[var(--accent)] transition-all duration-150"
-                          style={{ width: `${bucket.count > 0 ? Math.max(4, pct) : 0}%` }}
-                        />
-                      </div>
-                      <span className="text-right font-mono tabular-nums text-[var(--ink)]">
-                        {bucket.count}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          </div>
-
-          {/* Per-Endpoint Breakdown Table */}
-          <section className="panel-chrome overflow-hidden">
-            <div className="px-5 py-3 border-b-2 border-[var(--border-strong)] bg-[var(--surface-deep)]">
-              <h3 className="font-mono text-xs uppercase tracking-wider font-bold text-[var(--ink)]">Per-Endpoint Performance</h3>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-[var(--sidebar-bg)] text-[10px] uppercase text-[var(--ink-muted)] border-b border-[var(--border-strong)]">
-                  <tr>
-                    <th className="py-2.5 px-4 font-bold">Method</th>
-                    <th className="py-2.5 px-4 font-bold">Endpoint URL</th>
-                    <th className="py-2.5 px-4 font-bold text-right">Requests</th>
-                    <th className="py-2.5 px-4 font-bold text-right">2xx OK</th>
-                    <th className="py-2.5 px-4 font-bold text-right">429 Limited</th>
-                    <th className="py-2.5 px-4 font-bold text-right">Errors</th>
-                    <th className="py-2.5 px-4 font-bold text-right">Avg ms</th>
-                    <th className="py-2.5 px-4 font-bold text-right">p95 ms</th>
-                    <th className="py-2.5 px-4 font-bold text-right">Max ms</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {displayRun.endpointStats.map((ep) => (
-                    <tr key={`${ep.method}-${ep.url}`} className="hover:bg-[var(--accent-dim)]/40">
-                      <td className="py-2.5 px-4 font-bold text-[var(--ink)]">{ep.method}</td>
-                      <td className="py-2.5 px-4 text-[var(--ink-muted)] max-w-xs truncate">
-                        {ep.url}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">{ep.count}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-emerald-500">
-                        {ep.success2xx}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-amber-500">
-                        {ep.rateLimited429}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums text-red-500">
-                        {ep.errors}
-                      </td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">{ep.avgMs}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums font-bold text-[var(--ink)]">{ep.p95Ms}</td>
-                      <td className="py-2.5 px-4 text-right tabular-nums">{ep.maxMs}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Recent Samples & Run History */}
-          <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            <section className="xl:col-span-2 panel-chrome overflow-hidden">
-              <div className="px-5 py-3 border-b-2 border-[var(--border-strong)] bg-[var(--surface-deep)] flex flex-wrap items-center justify-between gap-3">
-                <h3 className="font-mono text-xs uppercase tracking-wider font-bold text-[var(--ink)]">Recent Request Samples</h3>
-                <div className="flex items-center gap-1 bg-[var(--surface)] p-0.5 border border-[var(--border)]">
-                  {(
-                    [
-                      ['all', 'All'],
-                      ['2xx', '2xx OK'],
-                      ['429', '429 Limited'],
-                      ['errors', 'Errors'],
-                    ] as const
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setSampleFilter(val)}
-                      className={`px-2.5 py-1 font-mono text-[10px] uppercase whitespace-nowrap transition-colors ${
-                        sampleFilter === val
-                          ? 'bg-[var(--accent)] text-[var(--accent-ink)] font-bold'
-                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="max-h-72 overflow-auto">
-                <table className="w-full text-left text-xs font-mono">
-                  <thead className="sticky top-0 bg-[var(--sidebar-bg)] text-[10px] uppercase text-[var(--ink-muted)] border-b border-[var(--border-strong)]">
-                    <tr>
-                      <th className="py-2 px-4 font-bold">#</th>
-                      <th className="py-2 px-4 font-bold">Method</th>
-                      <th className="py-2 px-4 font-bold">URL</th>
-                      <th className="py-2 px-4 font-bold">Status</th>
-                      <th className="py-2 px-4 font-bold text-right">Latency</th>
-                      <th className="py-2 px-4 font-bold text-right">Size</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border)]">
-                    {filteredSamples.map((s) => (
-                      <tr key={s.seq} className="hover:bg-[var(--accent-dim)]/40">
-                        <td className="py-2 px-4 tabular-nums text-[var(--ink-faint)]">{s.seq}</td>
-                        <td className="py-2 px-4 font-bold text-[var(--ink)]">{s.method}</td>
-                        <td className="py-2 px-4 text-[var(--ink-muted)] max-w-[240px] truncate">
-                          {s.url}
-                        </td>
-                        <td className="py-2 px-4">
-                          {s.status === 429 ? (
-                            <span className="text-amber-500 font-bold">
-                              429 Rate Limited{s.retryAfter ? ` (Retry ${s.retryAfter}s)` : ''}
-                            </span>
-                          ) : s.status === 0 || s.error ? (
-                            <span className="text-red-500">{s.error || 'Network Error'}</span>
-                          ) : (
-                            <span
-                              className={
-                                s.status >= 200 && s.status < 300
-                                  ? 'text-emerald-500 font-bold'
-                                  : 'text-[var(--ink)]'
-                              }
-                            >
-                              {s.status}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-4 text-right tabular-nums">{s.durationMs} ms</td>
-                        <td className="py-2 px-4 text-right tabular-nums text-[var(--ink-muted)]">{s.sizeBytes} B</td>
-                      </tr>
-                    ))}
-                    {filteredSamples.length === 0 && (
-                      <tr>
-                        <td colSpan={6} className="py-6 text-center text-[var(--ink-muted)]">
-                          No request samples match the selected filter.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            {/* Saved History */}
-            <section className="panel-chrome overflow-hidden flex flex-col">
-              <div className="px-5 py-3 border-b-2 border-[var(--border-strong)] bg-[var(--surface-deep)] flex items-center justify-between gap-2">
-                <h3 className="font-mono text-xs uppercase tracking-wider font-bold text-[var(--ink)]">Run History</h3>
-                {history.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void onClearHistory()}
-                    className="font-mono text-[10px] uppercase text-[var(--ink-muted)] hover:text-red-500 whitespace-nowrap"
-                  >
-                    Clear History
-                  </button>
-                )}
-              </div>
-              <div className="divide-y divide-[var(--border)] max-h-72 overflow-auto flex-1">
-                {history.length === 0 ? (
-                  <p className="p-5 font-mono text-xs text-[var(--ink-muted)]">
-                    Completed load test runs are encrypted and stored in the local vault here.
-                  </p>
-                ) : (
-                  history.map((run) => {
-                    const selected = displayRun?.id === run.id;
-                    return (
-                      <button
-                        key={run.id}
-                        type="button"
-                        onClick={() => setSelectedHistoryId(run.id)}
-                        className={`w-full text-left px-4 py-3 transition-colors ${
-                          selected
-                            ? 'bg-[var(--accent-dim)]'
-                            : 'hover:bg-[var(--surface-elevated)]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[var(--ink)] truncate">
-                            {run.suiteName}
-                          </span>
-                          <span className="text-[11px] font-mono tabular-nums text-[var(--ink-muted)] shrink-0">
-                            {run.requestsPerSec.toFixed(1)} rps
-                          </span>
-                        </div>
-                        <div className="mt-1 flex items-center gap-2 text-[11px] font-mono tabular-nums text-[var(--ink-muted)]">
-                          <span>p95 {run.p95Ms}ms</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-emerald-500">{run.success2xx} OK</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-amber-500">{run.rateLimited429} 429</span>
-                        </div>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </section>
-          </div>
-        </div>
+        <LoadTestResultsBreakdown
+          displayRun={displayRun}
+          history={history}
+          onSelectHistoryRun={setSelectedHistoryId}
+          onClearHistory={onClearHistory}
+        />
       )}
     </div>
   );

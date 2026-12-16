@@ -1,13 +1,16 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type {
+  BCheckScript,
   BrowserProfile,
   ChromiumExtension,
   ConsoleLogEntry,
+  MatchReplaceRule,
   MockRule,
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
+  ProxyMitmConfig,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScriptMonitorConfig,
@@ -21,8 +24,10 @@ import type { ChromiumEngine } from './chromium';
 import type { ExtensionStore } from './extensions';
 import type { ApiFuzzRunner } from './fuzzer';
 import type { LoadTestRunner } from './loadTester';
+import type { ProjectDatabaseEngine } from './projectDb';
 import type { SessionVideoRecorder } from './recorder';
 import type { ScrapeLogger } from './scraper';
+import type { LocalCertificateAuthority } from './tlsCa';
 import type { EncryptedVaultStore } from './vault';
 import type { WorkspaceService } from './workspaceService';
 
@@ -68,6 +73,8 @@ export interface WorkbenchContext {
   recorder: SessionVideoRecorder;
   loadTester: LoadTestRunner;
   fuzzRunner: ApiFuzzRunner;
+  ca: LocalCertificateAuthority;
+  projectDb: ProjectDatabaseEngine;
   proxyPort: number;
   networkBuffer: NetworkLogEntry[];
   consoleBuffer: ConsoleLogEntry[];
@@ -82,6 +89,9 @@ export interface WorkbenchContext {
   getOAuthTokens: () => OAuthTokenEntry[];
   getMockRules: () => MockRule[];
   getProxyHeaderRules: () => ProxyHeaderRule[];
+  getMatchReplaceRules: () => MatchReplaceRule[];
+  getBCheckScripts: () => BCheckScript[];
+  getProxyMitmConfig: () => ProxyMitmConfig;
   getExtensions: () => ChromiumExtension[];
   getStatePayload: () => WorkbenchStatePayload;
   getBootstrapPayload: () => WorkspaceBootstrapPayload;

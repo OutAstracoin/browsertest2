@@ -15,6 +15,7 @@ import { asyncRoute, HttpError, type WorkbenchContext } from '../context';
 import { testUpstreamProxyConnectivity } from '../proxy';
 import { checkProxyDiagnostics } from '../proxyDiagnostics';
 import { upsertItemById } from '../workspaceService';
+import { applyBulkRuleAction, parseBulkRuleAction } from './routeHelpers';
 
 const VALID_MOCK_METHODS = new Set(['ALL', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -235,19 +236,11 @@ export function registerProxyPolicyRoutes(app: Express, ctx: WorkbenchContext): 
   app.post(
     '/api/proxy-headers/bulk',
     asyncRoute(async (req, res) => {
-      const action = String(req.body?.action || '');
-      if (!['enable-all', 'disable-all', 'clear'].includes(action)) {
-        throw new HttpError(400, 'Unsupported bulk action');
-      }
-      const now = new Date().toISOString();
-      const nextWorkspace = workspaceService.mutate((base) => {
-        const list = base.proxyHeaderRules || [];
-        const updated =
-          action === 'clear'
-            ? []
-            : list.map((item) => ({ ...item, enabled: action === 'enable-all', updatedAt: now }));
-        return { ...base, proxyHeaderRules: updated };
-      });
+      const action = parseBulkRuleAction(req.body?.action, 'Unsupported bulk action');
+      const nextWorkspace = workspaceService.mutate((base) => ({
+        ...base,
+        proxyHeaderRules: applyBulkRuleAction(base.proxyHeaderRules, action),
+      }));
       await chromium.updateRuntimePolicies({ proxyHeaderRules: nextWorkspace.proxyHeaderRules });
       broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace });

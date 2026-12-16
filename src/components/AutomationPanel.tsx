@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Play, Plus, Trash2, Sparkles, Copy, Download, Save } from 'lucide-react';
+import { Play, Sparkles, Save } from 'lucide-react';
 import { macroStepsToPlaywrightCode, parseAutomationScript, stepsToAutomationScript } from '../shared/rules';
-import type { AutomationSuite, BrowserProfile, MacroActionType, MacroStep } from '../shared/types';
+import type { AutomationSuite, BrowserProfile, MacroStep } from '../shared/types';
+import { triggerClientDownload } from '../utils/apiClient';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { AutomationStepsEditor, type AutomationEditorMode } from './AutomationStepsEditor';
 
 interface AutomationPanelProps {
   suites: AutomationSuite[];
@@ -19,17 +22,6 @@ interface AutomationPanelProps {
   }>;
 }
 
-const ACTION_OPTIONS: MacroActionType[] = [
-  'goto',
-  'click',
-  'fill',
-  'press',
-  'wait',
-  'assertText',
-  'pauseForChallenge',
-  'screenshot',
-];
-
 export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   suites,
   activeProfile,
@@ -46,7 +38,7 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   const [targetUrl, setTargetUrl] = useState(suites[0]?.targetUrl || '/sandbox/shop');
   const [steps, setSteps] = useState<MacroStep[]>(suites[0]?.steps || []);
   const [scriptCode, setScriptCode] = useState(suites[0]?.scriptCode || '');
-  const [editorMode, setEditorMode] = useState<'steps' | 'script' | 'playwright'>('steps');
+  const [editorMode, setEditorMode] = useState<AutomationEditorMode>('steps');
   const [aiGoal, setAiGoal] = useState('Verify storefront catalog loads, add item to cart, and complete checkout');
   const [aiGenerating, setAiGenerating] = useState(false);
   const [playwrightCode, setPlaywrightCode] = useState(
@@ -149,13 +141,24 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
   };
 
   const handleDownloadSpec = () => {
-    const blob = new Blob([playwrightCode], { type: 'text/typescript' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.spec.ts`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerClientDownload(
+      playwrightCode,
+      `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.spec.ts`,
+      'text/typescript',
+    );
+  };
+
+  const handleSelectEditorMode = (mode: AutomationEditorMode) => {
+    if (mode === 'playwright') {
+      setPlaywrightCode(macroStepsToPlaywrightCode(name, targetUrl, steps, activeProfile));
+    }
+    setEditorMode(mode);
+  };
+
+  const handleCopyPlaywright = () => {
+    void copyTextToClipboard(playwrightCode).then((ok) => {
+      setStatusMsg(ok ? 'Copied Playwright test to clipboard.' : 'Copy unavailable in this context.');
+    });
   };
 
   return (
@@ -280,163 +283,20 @@ export const AutomationPanel: React.FC<AutomationPanelProps> = ({
           )}
         </div>
 
-        {/* Editor Area */}
-        <div className="lg:col-span-7 border-2 border-[var(--border-strong)] bg-[var(--surface)] overflow-hidden">
-          <div className="px-3 py-2 border-b border-[var(--border)] bg-[var(--surface-deep)]/70 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1 p-0.5 rounded-[2px] bg-slate-200/70 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => setEditorMode('steps')}
-                className={`px-3 py-1 rounded-md text-xs font-medium ${
-                  editorMode === 'steps'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-[var(--ink-muted)]'
-                }`}
-              >
-                Macro Steps ({steps.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditorMode('script')}
-                className={`px-3 py-1 rounded-md text-xs font-medium ${
-                  editorMode === 'script'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-[var(--ink-muted)]'
-                }`}
-              >
-                Script DSL
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPlaywrightCode(macroStepsToPlaywrightCode(name, targetUrl, steps, activeProfile));
-                  setEditorMode('playwright');
-                }}
-                className={`px-3 py-1 rounded-md text-xs font-medium ${
-                  editorMode === 'playwright'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-[var(--ink-muted)]'
-                }`}
-              >
-                Playwright Spec
-              </button>
-            </div>
-
-            {editorMode === 'steps' && (
-              <button
-                type="button"
-                onClick={handleAddStep}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-strong)] text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Add Step</span>
-              </button>
-            )}
-
-            {editorMode === 'playwright' && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(playwrightCode);
-                    setStatusMsg('Copied Playwright test to clipboard.');
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-strong)] text-xs font-medium"
-                >
-                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Copy</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadSpec}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[2px] border border-[var(--border-strong)] text-xs font-medium"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>.spec.ts</span>
-                </button>
-              </div>
-            )}
-          </div>
-
-          {editorMode === 'steps' && (
-            <div className="p-3 space-y-2 max-h-96 overflow-auto">
-              {steps.map((step, idx) => (
-                <div
-                  key={step.id}
-                  className="grid grid-cols-12 gap-2 items-center p-2 rounded-[2px] border border-[var(--border)] bg-slate-50/50 dark:bg-slate-950/40"
-                >
-                  <span className="col-span-1 text-xs font-mono text-slate-400 tabular-nums">#{idx + 1}</span>
-                  <select
-                    aria-label={`Step ${idx + 1} action`}
-                    value={step.action}
-                    onChange={(e) => handleUpdateStep(step.id, { action: e.target.value as MacroActionType })}
-                    className="col-span-3 rounded border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] px-2 py-1 text-xs font-mono"
-                  >
-                    {ACTION_OPTIONS.map((act) => (
-                      <option key={act} value={act}>
-                        {act}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    aria-label={`Step ${idx + 1} selector`}
-                    value={step.selector || ''}
-                    onChange={(e) => handleUpdateStep(step.id, { selector: e.target.value })}
-                    placeholder="CSS selector"
-                    className="col-span-4 rounded border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] px-2 py-1 text-xs font-mono"
-                  />
-                  <input
-                    type="text"
-                    aria-label={`Step ${idx + 1} value`}
-                    value={step.value || ''}
-                    onChange={(e) => handleUpdateStep(step.id, { value: e.target.value })}
-                    placeholder="Value / URL / ms"
-                    className="col-span-3 rounded border border-[var(--border-strong)] bg-[var(--surface-elevated)] text-[var(--ink)] px-2 py-1 text-xs font-mono"
-                  />
-                  <button
-                    type="button"
-                    aria-label={`Remove step ${idx + 1}`}
-                    onClick={() => handleDeleteStep(step.id)}
-                    className="col-span-1 flex justify-center text-red-500 hover:text-red-600"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {editorMode === 'script' && (
-            <div className="p-3">
-              <label htmlFor="automation-script-editor" className="sr-only">
-                Automation Script Editor
-              </label>
-              <textarea
-                id="automation-script-editor"
-                rows={13}
-                value={scriptCode}
-                onChange={(e) => setScriptCode(e.target.value)}
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-slate-950 text-slate-100 p-3 font-mono text-xs leading-relaxed"
-              />
-            </div>
-          )}
-
-          {editorMode === 'playwright' && (
-            <div className="p-3">
-              <label htmlFor="playwright-code-preview" className="sr-only">
-                Generated Playwright Test Code
-              </label>
-              <textarea
-                id="playwright-code-preview"
-                rows={13}
-                value={playwrightCode}
-                onChange={(e) => setPlaywrightCode(e.target.value)}
-                className="w-full rounded-[2px] border border-[var(--border-strong)] bg-slate-950 text-emerald-300 p-3 font-mono text-xs leading-relaxed"
-              />
-            </div>
-          )}
-        </div>
+        <AutomationStepsEditor
+          editorMode={editorMode}
+          steps={steps}
+          scriptCode={scriptCode}
+          playwrightCode={playwrightCode}
+          onSelectEditorMode={handleSelectEditorMode}
+          onAddStep={handleAddStep}
+          onUpdateStep={handleUpdateStep}
+          onDeleteStep={handleDeleteStep}
+          onScriptCodeChange={setScriptCode}
+          onPlaywrightCodeChange={setPlaywrightCode}
+          onCopyPlaywright={handleCopyPlaywright}
+          onDownloadSpec={handleDownloadSpec}
+        />
       </div>
     </div>
   );

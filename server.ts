@@ -10,6 +10,7 @@ import { wireWorkbenchEvents } from './server/eventBridge';
 import { ExtensionStore } from './server/extensions';
 import { ApiFuzzRunner } from './server/fuzzer';
 import { LoadTestRunner } from './server/loadTester';
+import { ProjectDatabaseEngine } from './server/projectDb';
 import { MiddlemanProxyServer } from './server/proxy';
 import { SessionVideoRecorder } from './server/recorder';
 import { registerAutomationRoutes } from './server/routes/automationRoutes';
@@ -17,8 +18,10 @@ import { registerBrowserRoutes } from './server/routes/browserRoutes';
 import { registerInspectorRoutes } from './server/routes/inspectorRoutes';
 import { registerProxyPolicyRoutes } from './server/routes/proxyPolicyRoutes';
 import { registerScrapeRoutes } from './server/routes/scrapeRoutes';
+import { registerSecurityWorkbenchRoutes } from './server/routes/securityWorkbenchRoutes';
 import { registerSandboxRoutes } from './server/sandbox';
 import { ScrapeLogger } from './server/scraper';
+import { LocalCertificateAuthority } from './server/tlsCa';
 import { EncryptedVaultStore } from './server/vault';
 import { WorkspaceService } from './server/workspaceService';
 import { resolveDataDir } from './src/shared/electronConfig';
@@ -83,10 +86,15 @@ export async function startWorkbenchServer(
   const getOAuthTokens = () => workspaceService.getOAuthTokens();
   const getMockRules = () => workspaceService.getMockRules();
   const getProxyHeaderRules = () => workspaceService.getProxyHeaderRules();
+  const getMatchReplaceRules = () => workspaceService.getMatchReplaceRules();
+  const getBCheckScripts = () => workspaceService.getBCheckScripts();
+  const getProxyMitmConfig = () => workspaceService.getProxyMitmConfig();
   const getExtensions = () => workspaceService.getExtensions();
 
   const scrapeLogger = new ScrapeLogger(path.join(dataDir, 'scrapes'));
   const extensionStore = new ExtensionStore(path.join(dataDir, 'extensions'));
+  const ca = new LocalCertificateAuthority(path.join(dataDir, 'certs'));
+  const projectDb = new ProjectDatabaseEngine(dataDir);
   if (vault.getSnapshot()) extensionStore.syncAll(getExtensions());
 
   const proxyServer = new MiddlemanProxyServer(
@@ -95,6 +103,11 @@ export async function startWorkbenchServer(
     getOAuthTokens,
     getMockRules,
     getProxyHeaderRules,
+    {
+      ca,
+      getMatchReplaceRules,
+      getMitmConfig: getProxyMitmConfig,
+    },
   );
   const proxyPort = await proxyServer.start();
 
@@ -164,6 +177,7 @@ export async function startWorkbenchServer(
     fuzzRunner,
     recorder,
     scrapeLogger,
+    projectDb,
     vault,
     workspaceService,
     getScrapeConfig,
@@ -231,6 +245,8 @@ export async function startWorkbenchServer(
     recorder,
     loadTester,
     fuzzRunner,
+    ca,
+    projectDb,
     proxyPort,
     networkBuffer,
     consoleBuffer,
@@ -245,6 +261,9 @@ export async function startWorkbenchServer(
     getOAuthTokens,
     getMockRules,
     getProxyHeaderRules,
+    getMatchReplaceRules,
+    getBCheckScripts,
+    getProxyMitmConfig,
     getExtensions,
     getStatePayload,
     getBootstrapPayload,
@@ -258,6 +277,7 @@ export async function startWorkbenchServer(
   registerBrowserRoutes(app, workbenchContext);
   registerScrapeRoutes(app, workbenchContext);
   registerProxyPolicyRoutes(app, workbenchContext);
+  registerSecurityWorkbenchRoutes(app, workbenchContext);
   registerInspectorRoutes(app, workbenchContext);
   registerAutomationRoutes(app, workbenchContext);
 
@@ -297,6 +317,7 @@ export async function startWorkbenchServer(
     await recorder.stop().catch(() => undefined);
     await chromium.stop().catch(() => undefined);
     await proxyServer.stop().catch(() => undefined);
+    projectDb.close();
     for (const client of clients) {
       try {
         client.close();

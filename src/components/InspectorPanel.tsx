@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Trash2,
-  Plus,
   RefreshCw,
   Search,
   Network,
@@ -33,8 +32,11 @@ import type {
   WebSocketFrameEntry,
 } from '../shared/types';
 import type { ConsoleTerminalController } from '../hooks/useConsoleTerminal';
+import { copyTextToClipboard } from '../utils/clipboard';
+import { CookieManagerTab } from './CookieManagerTab';
 import { HttpCompareModal } from './HttpCompareModal';
 import { ConsoleTerminalPanel, GraphQLInspectorPanel, WebSocketInspectorPanel } from './lazyInspectorPanels';
+import { NetworkDetailDrawer } from './NetworkDetailDrawer';
 import { NetworkWaterfallChart } from './NetworkWaterfallChart';
 import { PanelErrorBoundary, PanelLoadingFallback } from './PanelErrorBoundary';
 import { ProxyHeadersPanel } from './ProxyHeadersPanel';
@@ -77,31 +79,6 @@ interface InspectorPanelProps {
   onDeleteCookie: (name: string, domain: string, path: string) => Promise<void>;
   onClearCookies: () => Promise<void>;
   onClearLogs: (target: 'network' | 'console') => void;
-}
-
-async function copyTextWithFallback(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall back to execCommand below
-  }
-  try {
-    const textarea = document.createElement('textarea');
-    textarea.value = text;
-    textarea.setAttribute('readonly', '');
-    textarea.style.position = 'fixed';
-    textarea.style.left = '-9999px';
-    document.body.appendChild(textarea);
-    textarea.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(textarea);
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -162,11 +139,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     };
   }, []);
 
-  const [cookieName, setCookieName] = useState('');
-  const [cookieValue, setCookieValue] = useState('');
-  const [cookieDomain, setCookieDomain] = useState('127.0.0.1');
-  const [cookiePath, setCookiePath] = useState('/');
-
   const filteredNetwork = useMemo(() => {
     return networkLogs.filter((entry) => {
       if (methodFilter !== 'ALL' && entry.method !== methodFilter) return false;
@@ -224,19 +196,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     setCompareOpen(true);
   };
 
-  const filteredCookies = useMemo(() => {
-    if (!search.trim()) return cookies;
-    const q = search.toLowerCase();
-    return cookies.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.value.toLowerCase().includes(q) ||
-        c.domain.toLowerCase().includes(q),
-    );
-  }, [cookies, search]);
-
   const handleCopyCurl = async (curlCmd: string, id: string) => {
-    await copyTextWithFallback(curlCmd);
+    await copyTextToClipboard(curlCmd);
     setCopiedId(id);
     onNotify('Copied request as cURL (bash).');
     if (copiedTimerRef.current !== null) {
@@ -258,24 +219,6 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       onNotify(err instanceof Error ? err.message : 'Failed to update Request Interceptor.');
     }
   };
-
-  const handleCreateCookie = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!cookieName.trim()) return;
-    await onAddCookie({
-      name: cookieName.trim(),
-      value: cookieValue,
-      domain: cookieDomain.trim() || '127.0.0.1',
-      path: cookiePath.trim() || '/',
-      sameSite: 'Lax',
-    });
-    setCookieName('');
-    setCookieValue('');
-  };
-
-  const selectedCurlPreview = useMemo(() => {
-    return selectedLog ? networkEntryToCurlBash(selectedLog) : '';
-  }, [selectedLog]);
 
   return (
     <section
@@ -720,91 +663,13 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
 
           {selectedLog && (
-            <div className="lg:col-span-5 max-h-72 overflow-auto p-3 space-y-3 bg-[var(--surface-deep)] text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <div className="font-mono font-bold text-[var(--ink)] truncate" title={`${selectedLog.method} ${selectedLog.url}`}>
-                  {selectedLog.method} {selectedLog.url}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => openComparisonModal(selectedLog.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)] font-mono text-[11px] uppercase whitespace-nowrap"
-                  >
-                    <GitCompare className="w-3 h-3" aria-hidden="true" />
-                    <span>Compare</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyCurl(selectedCurlPreview, `detail-${selectedLog.id}`)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 border font-mono text-[11px] uppercase whitespace-nowrap ${
-                      copiedId === `detail-${selectedLog.id}`
-                        ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-500 font-bold'
-                        : 'border-[var(--accent)] bg-[var(--accent-dim)] text-[var(--ink)] font-bold hover:bg-[var(--accent)] hover:text-[var(--accent-ink)]'
-                    }`}
-                  >
-                    {copiedId === `detail-${selectedLog.id}` ? (
-                      <>
-                        <Check className="w-3 h-3" aria-hidden="true" />
-                        <span>Copied cURL</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" aria-hidden="true" />
-                        <span>Copy cURL (bash)</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLog(null)}
-                    className="font-mono text-[11px] text-[var(--ink-muted)] hover:text-[var(--accent)] shrink-0"
-                  >
-                    Close
-                  </button>
-                </div>
-              </div>
-              <div className="text-[var(--ink-muted)] font-mono text-[11px]">
-                Status: {selectedLog.status} {selectedLog.statusText} · Route: {selectedLog.route}
-              </div>
-              <div>
-                <div className="font-mono text-[11px] font-bold text-[var(--ink)] mb-1">cURL (bash)</div>
-                <pre
-                  data-testid="network-curl-preview"
-                  className="p-2 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink)] select-all whitespace-pre"
-                >
-                  {selectedCurlPreview}
-                </pre>
-              </div>
-              {selectedLog.requestBody && (
-                <div>
-                  <div className="font-mono text-[11px] font-bold text-[var(--ink)] mb-1">Request Body</div>
-                  <pre className="p-2 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink-muted)] max-h-28">
-                    {selectedLog.requestBody}
-                  </pre>
-                </div>
-              )}
-              <div>
-                <div className="font-mono text-[11px] font-bold text-[var(--ink)] mb-1">Request Headers</div>
-                <pre className="p-2 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink-muted)]">
-                  {JSON.stringify(selectedLog.requestHeaders, null, 2)}
-                </pre>
-              </div>
-              <div>
-                <div className="font-mono text-[11px] font-bold text-[var(--ink)] mb-1">Response Headers</div>
-                <pre className="p-2 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink-muted)]">
-                  {JSON.stringify(selectedLog.responseHeaders, null, 2)}
-                </pre>
-              </div>
-              {selectedLog.responseBodySnippet && (
-                <div>
-                  <div className="font-mono text-[11px] font-bold text-[var(--ink)] mb-1">Response Preview</div>
-                  <pre className="p-2 bg-[var(--surface)] border border-[var(--border)] overflow-x-auto text-[11px] text-[var(--ink-muted)] max-h-36">
-                    {selectedLog.responseBodySnippet}
-                  </pre>
-                </div>
-              )}
-            </div>
+            <NetworkDetailDrawer
+              entry={selectedLog}
+              copiedId={copiedId}
+              onCompare={(entryId) => openComparisonModal(entryId)}
+              onCopyCurl={(curlCmd, copyKey) => void handleCopyCurl(curlCmd, copyKey)}
+              onClose={() => setSelectedLog(null)}
+            />
           )}
         </div>
       )}
@@ -866,113 +731,12 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
       {/* SubTab 4: Live Cookie Manager */}
       {subTab === 'cookies' && (
-        <div className="p-3 space-y-3">
-          <form onSubmit={handleCreateCookie} className="grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
-            <div>
-              <label htmlFor="ck-name" className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                Cookie Name
-              </label>
-              <input
-                id="ck-name"
-                type="text"
-                value={cookieName}
-                onChange={(e) => setCookieName(e.target.value)}
-                placeholder="session_override"
-                className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] px-2.5 py-1.5 text-xs font-mono text-[var(--ink)]"
-              />
-            </div>
-            <div>
-              <label htmlFor="ck-value" className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                Value
-              </label>
-              <input
-                id="ck-value"
-                type="text"
-                value={cookieValue}
-                onChange={(e) => setCookieValue(e.target.value)}
-                placeholder="qa-token-123"
-                className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] px-2.5 py-1.5 text-xs font-mono text-[var(--ink)]"
-              />
-            </div>
-            <div>
-              <label htmlFor="ck-domain" className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                Domain
-              </label>
-              <input
-                id="ck-domain"
-                type="text"
-                value={cookieDomain}
-                onChange={(e) => setCookieDomain(e.target.value)}
-                className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] px-2.5 py-1.5 text-xs font-mono text-[var(--ink)]"
-              />
-            </div>
-            <div>
-              <label htmlFor="ck-path" className="block font-mono text-[10px] uppercase text-[var(--ink-muted)] mb-1">
-                Path
-              </label>
-              <input
-                id="ck-path"
-                type="text"
-                value={cookiePath}
-                onChange={(e) => setCookiePath(e.target.value)}
-                className="w-full border border-[var(--border-strong)] bg-[var(--surface-deep)] px-2.5 py-1.5 text-xs font-mono text-[var(--ink)]"
-              />
-            </div>
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-ink)] font-mono text-[11px] font-bold uppercase"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Set Cookie</span>
-            </button>
-          </form>
-
-          <div className="max-h-56 overflow-auto border border-[var(--border)]">
-            {filteredCookies.length === 0 ? (
-              <div className="p-6 text-center font-mono text-xs text-[var(--ink-muted)]">
-                No cookies stored in the active Chromium profile yet.
-              </div>
-            ) : (
-              <table className="w-full text-left border-collapse text-[11px] font-mono">
-                <thead className="bg-[var(--sidebar-bg)] border-b border-[var(--border-strong)] text-[10px] uppercase text-[var(--ink-muted)]">
-                  <tr>
-                    <th className="py-2 px-3 font-bold">Name</th>
-                    <th className="py-2 px-3 font-bold">Value</th>
-                    <th className="py-2 px-3 font-bold">Domain · Path</th>
-                    <th className="py-2 px-3 font-bold">Flags</th>
-                    <th className="py-2 px-3 font-bold text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {filteredCookies.map((c) => (
-                    <tr key={`${c.name}-${c.domain}-${c.path}`}>
-                      <td className="py-2 px-3 font-bold text-[var(--ink)]">{c.name}</td>
-                      <td className="py-2 px-3 max-w-[200px] truncate text-[var(--ink-muted)]">{c.value}</td>
-                      <td className="py-2 px-3 text-[var(--ink-muted)]">
-                        {c.domain} · {c.path}
-                      </td>
-                      <td className="py-2 px-3 text-[var(--ink-muted)]">
-                        {[c.httpOnly ? 'HttpOnly' : '', c.secure ? 'Secure' : '', c.sameSite || 'Lax']
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </td>
-                      <td className="py-2 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void onDeleteCookie(c.name, c.domain, c.path)}
-                          aria-label={`Delete cookie ${c.name}`}
-                          className="text-red-500 hover:underline text-[11px]"
-                        >
-                          Delete
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
+        <CookieManagerTab
+          cookies={cookies}
+          search={search}
+          onAddCookie={onAddCookie}
+          onDeleteCookie={onDeleteCookie}
+        />
       )}
 
       {/* SubTab 5: Interactive Console Terminal (Live Chromium JS REPL & Workbench CLI) */}

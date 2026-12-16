@@ -1592,3 +1592,7 @@
 [2026-12-16T01:56:53.714Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (14B) | Detail: Classic parsed at line 0
 [2026-12-16T01:56:53.948Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (107B) | Detail: Classic parsed at line 32
 [2026-12-16T01:56:54.042Z] [SCRIPT:inline-script:OBSERVED] [http://127.0.0.1:3000/sandbox/shop] JavaScript (434B) | Detail: Classic parsed at line 0
+[2026-12-16T18:49:48.278Z] [ASSET:DOCUMENT:cdp-resource-tree] [http://127.0.0.1:3000/sandbox/shop] path=assets/documents/127.0.0.1/shop.html mime=text/html bytes=4854
+[2026-12-16T18:49:48.279Z] [ASSET:DOCUMENT:dom-snapshot] [http://127.0.0.1:3000/sandbox/shop#rendered-dom] path=assets/documents/inline/rendered-dom.html mime=text/html bytes=6030
+[2026-12-16T18:49:48.280Z] [ASSET:STYLESHEET:dom-inline] [http://127.0.0.1:3000/sandbox/shop#inline-style-1] path=assets/stylesheets/inline/inline-style-1.css mime=text/css bytes=1939
+[2026-12-16T18:49:48.281Z] [ASSET:SCRIPT:dom-inline] [http://127.0.0.1:3000/sandbox/shop#inline-script-1] path=assets/scripts/inline/inline-script-1.js mime=application/javascript bytes=1045

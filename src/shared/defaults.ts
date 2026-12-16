@@ -1,23 +1,28 @@
+import { createDefaultBCheckScripts, sanitizeBCheckScripts } from './bchecks';
 import {
   DEVICE_PRESETS,
   USER_AGENT_PRESETS,
   resolveProfileDeviceMetrics,
   sanitizeCustomDevicePresets,
 } from './devices';
+import { sanitizeMatchReplaceRules } from './matchReplace';
 import { sanitizeProxyHeaderRules } from './proxyHeaders';
 import { ALL_ASSET_CATEGORIES, DEFAULT_MAX_ASSET_SIZE_KB, normalizeScrapeConfig } from './scrapeAssets';
 import { profileNetworkSettings, resolveProfileThrottling } from './throttling';
 import { sanitizeCertificatePins } from './tls';
 import type {
   AutomationSuite,
+  BCheckScript,
   BrowserProfile,
   ChromiumExtension,
   DevicePreset,
   LoadTestSuite,
+  MatchReplaceRule,
   MockRule,
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
+  ProxyMitmConfig,
   RequestInterceptorConfig,
   ScrapeConfig,
   ScriptMonitorConfig,
@@ -553,6 +558,54 @@ export function createDefaultCustomDevicePresets(): DevicePreset[] {
   return [];
 }
 
+export function createDefaultMatchReplaceRules(): MatchReplaceRule[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'mr-default-trace',
+      name: 'Inject QA Trace Header on Sandbox',
+      enabled: false,
+      target: 'request-header',
+      urlPattern: '/sandbox/',
+      match: '',
+      replace: 'X-QA-Rewrite-Trace: prismqa-active',
+      isRegex: false,
+      caseSensitive: false,
+      comment: 'Disabled by default; enable to inject a trace header on outbound sandbox requests.',
+      updatedAt: now,
+    },
+    {
+      id: 'mr-default-banner',
+      name: 'Rewrite Sandbox Storefront Heading',
+      enabled: false,
+      target: 'response-body',
+      urlPattern: '/sandbox/shop',
+      match: 'PrismQA Demo Storefront',
+      replace: 'PrismQA Demo Storefront [M&R ACTIVE]',
+      isRegex: false,
+      caseSensitive: false,
+      comment: 'Disabled by default; enable to rewrite storefront HTML responses on the fly.',
+      updatedAt: now,
+    },
+  ];
+}
+
+export function createDefaultProxyMitmConfig(): ProxyMitmConfig {
+  return {
+    mitmEnabled: false,
+    http2Enabled: true,
+    wsProxyEnabled: true,
+  };
+}
+
+export function normalizeProxyMitmConfig(raw?: Partial<ProxyMitmConfig>): ProxyMitmConfig {
+  return {
+    mitmEnabled: Boolean(raw?.mitmEnabled),
+    http2Enabled: raw?.http2Enabled !== false,
+    wsProxyEnabled: raw?.wsProxyEnabled !== false,
+  };
+}
+
 export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
   const profiles = createDefaultProfiles();
   return {
@@ -572,6 +625,9 @@ export function createInitialWorkspaceSnapshot(): WorkspaceSnapshot {
     mockRules: createDefaultMockRules(),
     proxyHeaderRules: createDefaultProxyHeaderRules(),
     customDevicePresets: createDefaultCustomDevicePresets(),
+    matchReplaceRules: createDefaultMatchReplaceRules(),
+    bcheckScripts: createDefaultBCheckScripts(),
+    proxyMitmConfig: createDefaultProxyMitmConfig(),
   };
 }
 
@@ -620,6 +676,15 @@ export function normalizeWorkspaceSnapshot(ws: WorkspaceSnapshot): WorkspaceSnap
     mockRules: Array.isArray(ws.mockRules) ? ws.mockRules : createDefaultMockRules(),
     proxyHeaderRules: sanitizeProxyHeaderRules(ws.proxyHeaderRules),
     customDevicePresets: sanitizeCustomDevicePresets(ws.customDevicePresets),
+    matchReplaceRules: Array.isArray(ws.matchReplaceRules)
+      ? sanitizeMatchReplaceRules(ws.matchReplaceRules)
+      : createDefaultMatchReplaceRules(),
+    bcheckScripts: Array.isArray(ws.bcheckScripts)
+      ? sanitizeBCheckScripts(ws.bcheckScripts)
+      : createDefaultBCheckScripts(),
+    proxyMitmConfig: normalizeProxyMitmConfig(ws.proxyMitmConfig),
   };
 }
+
+export type { BCheckScript };
 

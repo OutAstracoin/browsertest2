@@ -1,25 +1,31 @@
 import {
   createDefaultExtensions,
   createDefaultInterceptorConfig,
+  createDefaultMatchReplaceRules,
   createDefaultMockRules,
   createDefaultOAuthTokens,
   createDefaultProxyHeaderRules,
+  createDefaultProxyMitmConfig,
   createDefaultScrapeConfig,
   createDefaultScriptMonitorConfig,
   createInitialWorkspaceSnapshot,
   normalizeWorkspaceSnapshot,
 } from '../src/shared/defaults';
+import { createDefaultBCheckScripts } from '../src/shared/bchecks';
 import { profileDirectoryKey } from '../src/shared/rules';
 import type {
+  BCheckScript,
   BrowserProfile,
   ChromiumExtension,
   ConsoleLogEntry,
   DevicePreset,
+  MatchReplaceRule,
   MockRule,
   NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
+  ProxyMitmConfig,
   RequestInterceptorConfig,
   SavedSessionState,
   ScrapeConfig,
@@ -164,6 +170,18 @@ export class WorkspaceService {
 
   public getCustomDevicePresets(): DevicePreset[] {
     return this.getActiveSnapshot().customDevicePresets || [];
+  }
+
+  public getMatchReplaceRules(): MatchReplaceRule[] {
+    return this.getActiveSnapshot().matchReplaceRules || createDefaultMatchReplaceRules();
+  }
+
+  public getBCheckScripts(): BCheckScript[] {
+    return this.getActiveSnapshot().bcheckScripts || createDefaultBCheckScripts();
+  }
+
+  public getProxyMitmConfig(): ProxyMitmConfig {
+    return this.getActiveSnapshot().proxyMitmConfig || createDefaultProxyMitmConfig();
   }
 
   public mutate(updater: (current: WorkspaceSnapshot) => WorkspaceSnapshot): WorkspaceSnapshot {
