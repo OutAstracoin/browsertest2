@@ -263,4 +263,11 @@ export const workbenchApi = {
   exportWorkspace: (passphrase?: string) => postJson<ExportBundle>('/api/export', { passphrase }),
   importWorkspace: (bundle: unknown, passphrase?: string) =>
     postJson<{ workspace: WorkspaceSnapshot }>('/api/import', { bundle, passphrase }),
+
+  // Sandbox Diagnostic Endpoints
+  resetSandboxRateLimiter: () => postJson<{ ok: boolean }>('/api/sandbox/rate-limited?reset=1'),
+  probeSandboxOAuthWhoami: (headerName: string, headerValue: string) =>
+    apiJson<Record<string, unknown>>('/api/sandbox/oauth-whoami', {
+      headers: { [headerName]: headerValue },
+    }),
 };

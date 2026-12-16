@@ -1,4 +1,5 @@
 import { sanitizeUserAgent } from './devices';
+import { isMetadataHost } from './networkSafety';
 import { oauthHeaderError } from './oauth';
 import { injectedHeaderError } from './proxyHeaders';
 import type {
@@ -55,7 +56,7 @@ export function normalizeNavigationUrl(
     }
     const hostname = parsed.hostname.toLowerCase();
     // Always block cloud metadata link-local addresses
-    if (hostname === '169.254.169.254' || hostname === 'metadata.google.internal') {
+    if (isMetadataHost(hostname)) {
       return { valid: false, error: 'Link-local metadata endpoints are blocked.' };
     }
     return { valid: true, normalizedUrl: parsed.toString() };
@@ -164,12 +165,7 @@ export function validateUpstreamProxy(config: UpstreamProxyConfig): { valid: boo
   if (!host) {
     return { valid: false, error: 'Upstream proxy host is required when enabled.' };
   }
-  if (
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    host === '[fd00:ec2::254]' ||
-    host === 'fd00:ec2::254'
-  ) {
+  if (isMetadataHost(host)) {
     return { valid: false, error: 'Blocked metadata address for upstream proxy.' };
   }
   if (!/^[a-z0-9.-]+$/.test(host) && !/^\[[0-9a-f:]+\]$/.test(host)) {

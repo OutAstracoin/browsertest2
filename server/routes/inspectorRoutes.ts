@@ -18,6 +18,8 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
     wsConnectionsMap,
     getActiveProfile,
     getExtensions,
+    getStatePayload,
+    broadcastWs,
   } = ctx;
 
   // Script Generation / Compilation / Build Guard Routes
@@ -30,6 +32,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
         scriptMonitorConfig: cfg,
       }));
       await chromium.updateRuntimePolicies({ scriptMonitorConfig: cfg });
+      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace });
     }, 400),
   );
@@ -88,6 +91,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
       }));
       extensionStore.writeExtensionPackage(ext);
       await chromium.updateRuntimePolicies({ extensions: nextWorkspace.extensions });
+      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace });
     }, 400),
   );
@@ -104,6 +108,7 @@ export function registerInspectorRoutes(app: Express, ctx: WorkbenchContext): vo
         extensionStore.removeExtensionPackage(existing);
       }
       await chromium.updateRuntimePolicies({ extensions: nextWorkspace.extensions });
+      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace });
     }, 400),
   );

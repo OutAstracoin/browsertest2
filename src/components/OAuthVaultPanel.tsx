@@ -1,6 +1,29 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Eye, EyeOff, KeyRound, Plus, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
-import { decodeJwtPreview, isOAuthTokenExpired, maskOAuthToken } from '../shared/oauth';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Info,
+  KeyRound,
+  Plus,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { workbenchApi } from '../services/workbenchApi';
+import {
+  decodeJwtPreview,
+  inspectOAuthTokenScopes,
+  isOAuthTokenExpired,
+  maskOAuthToken,
+  OAUTH_PERMISSION_PRESETS,
+  validateOAuthPermissions,
+  type OAuthScopeSource,
+} from '../shared/oauth';
 import type { OAuthTokenEntry } from '../shared/types';
 
 interface OAuthVaultPanelProps {
@@ -10,6 +33,14 @@ interface OAuthVaultPanelProps {
   onOpenSandboxLab: () => void;
   onNotify: (msg: string) => void;
 }
+
+const SCOPE_SOURCE_LABELS: Record<OAuthScopeSource, string> = {
+  metadata: 'Vault Scope',
+  'jwt:scope': 'JWT scope',
+  'jwt:scp': 'JWT scp',
+  'jwt:permissions': 'JWT permissions',
+  'jwt:roles': 'JWT roles',
+};
 
 function createSampleQaJwt(): string {
   const encodeB64Url = (obj: unknown) => {
@@ -26,7 +57,9 @@ function createSampleQaJwt(): string {
   const payload = encodeB64Url({
     sub: 'qa-automation-runner',
     iss: 'prismqa-local-vault',
-    scope: 'sandbox:read sandbox:write',
+    aud: ['prismqa-sandbox-api'],
+    scope: 'sandbox:read sandbox:write orders:read',
+    permissions: ['sandbox:export'],
     iat: nowSec,
     exp: nowSec + 3600,
   });
@@ -52,6 +85,7 @@ export const OAuthVaultPanel: React.FC<OAuthVaultPanelProps> = ({
   const [selectedId, setSelectedId] = useState<string | null>(tokens[0]?.id || null);
   const [revealSecret, setRevealSecret] = useState(false);
   const [verifyOutput, setVerifyOutput] = useState<string | null>(null);
+  const [requiredScopesInput, setRequiredScopesInput] = useState('sandbox:read sandbox:write');
 
   const selectedToken = useMemo(
     () => tokens.find((t) => t.id === selectedId) || tokens[0] || null,
@@ -61,6 +95,14 @@ export const OAuthVaultPanel: React.FC<OAuthVaultPanelProps> = ({
   const decodedJwt = useMemo(() => {
     return selectedToken ? decodeJwtPreview(selectedToken.accessToken) : null;
   }, [selectedToken]);
+
+  const scopeInspection = useMemo(() => {
+    return selectedToken ? inspectOAuthTokenScopes(selectedToken) : null;
+  }, [selectedToken]);
+
+  const permissionValidation = useMemo(() => {
+    return selectedToken ? validateOAuthPermissions(selectedToken, requiredScopesInput) : null;
+  }, [selectedToken, requiredScopesInput]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -108,12 +150,7 @@ export const OAuthVaultPanel: React.FC<OAuthVaultPanelProps> = ({
     try {
       const scheme = tok.tokenType.trim();
       const val = scheme ? `${scheme} ${tok.accessToken.trim()}` : tok.accessToken.trim();
-      const res = await fetch('/api/sandbox/oauth-whoami', {
-        headers: {
-          [tok.headerName || 'Authorization']: val,
-        },
-      });
-      const data = await res.json();
+      const data = await workbenchApi.probeSandboxOAuthWhoami(tok.headerName || 'Authorization', val);
       setVerifyOutput(JSON.stringify(data, null, 2));
     } catch (err) {
       setVerifyOutput(err instanceof Error ? err.message : 'Verification request failed');
@@ -157,8 +194,10 @@ export const OAuthVaultPanel: React.FC<OAuthVaultPanelProps> = ({
             </h2>
             <button
               type="button"
+              data-testid="oauth-generate-sample"
               onClick={() => {
                 if (!name.trim()) setName('Sandbox QA JWT');
+                setScope('sandbox:read sandbox:write orders:read');
                 setAccessToken(createSampleQaJwt());
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[10px] uppercase text-[var(--ink)] whitespace-nowrap"
@@ -406,8 +445,263 @@ export const OAuthVaultPanel: React.FC<OAuthVaultPanelProps> = ({
                     {revealSecret ? selectedToken.accessToken : maskOAuthToken(selectedToken.accessToken)}
                   </div>
 
+                  {/* Scope & Claims Audit */}
+                  {scopeInspection && (
+                    <div
+                      data-testid="oauth-scope-audit"
+                      className="pt-3 border-t border-[var(--border)] space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink)]">
+                          Scope Inspection &amp; Claims Audit
+                        </div>
+                        <div className="text-[10px] text-[var(--ink-muted)] tabular-nums">
+                          {scopeInspection.effectiveScopes.length} effective scope
+                          {scopeInspection.effectiveScopes.length === 1 ? '' : 's'}
+                          {' · '}Metadata: {scopeInspection.metadataScopes.length}
+                          {' · '}JWT Claims: {scopeInspection.jwtScopes.length}
+                        </div>
+                      </div>
+
+                      {scopeInspection.isJwt && (
+                        <div className="text-[11px] text-[var(--ink-muted)] flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span>Alg: <strong className="text-[var(--ink)]">{scopeInspection.algorithm || 'unknown'}</strong></span>
+                          {scopeInspection.subject && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Sub: <strong className="text-[var(--ink)]">{scopeInspection.subject}</strong></span>
+                            </>
+                          )}
+                          {scopeInspection.issuer && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Iss: <strong className="text-[var(--ink)]">{scopeInspection.issuer}</strong></span>
+                            </>
+                          )}
+                          {scopeInspection.audience.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Aud: <strong className="text-[var(--ink)]">{scopeInspection.audience.join(', ')}</strong></span>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      {scopeInspection.notices.length > 0 && (
+                        <div className="space-y-1.5" data-testid="oauth-audit-notices">
+                          {scopeInspection.notices.map((notice) => {
+                            const isError = notice.severity === 'error';
+                            const isWarning = notice.severity === 'warning';
+                            return (
+                              <div
+                                key={notice.code}
+                                className={`px-2.5 py-1.5 border-l-2 text-[11px] flex items-start gap-2 ${
+                                  isError
+                                    ? 'border-red-500 bg-red-500/10 text-red-500'
+                                    : isWarning
+                                      ? 'border-amber-500 bg-amber-500/10 text-amber-500'
+                                      : 'border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink-muted)]'
+                                }`}
+                              >
+                                {isError ? (
+                                  <ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                                ) : isWarning ? (
+                                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                                ) : (
+                                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                                )}
+                                <span className="leading-snug">{notice.message}</span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {scopeInspection.drift.hasDrift && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-[var(--surface)] border border-amber-500/35 p-2.5">
+                          <div>
+                            <div className="text-[10px] uppercase text-amber-500 font-bold">Only in Vault Scope</div>
+                            <div className="text-[var(--ink)] mt-0.5">
+                              {scopeInspection.drift.onlyInMetadata.length > 0
+                                ? scopeInspection.drift.onlyInMetadata.join(', ')
+                                : 'None'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] uppercase text-amber-500 font-bold">Only in JWT Claims</div>
+                            <div className="text-[var(--ink)] mt-0.5">
+                              {scopeInspection.drift.onlyInJwt.length > 0
+                                ? scopeInspection.drift.onlyInJwt.join(', ')
+                                : 'None'}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {scopeInspection.effectiveScopes.length > 0 ? (
+                        <div className="border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+                          <table className="w-full text-left text-[11px] font-mono">
+                            <thead className="bg-[var(--sidebar-bg)] text-[10px] uppercase text-[var(--ink-muted)] border-b border-[var(--border)]">
+                              <tr>
+                                <th className="py-1.5 px-2.5 font-bold">Scope</th>
+                                <th className="py-1.5 px-2.5 font-bold">Resource / Action</th>
+                                <th className="py-1.5 px-2.5 font-bold">Source</th>
+                                <th className="py-1.5 px-2.5 font-bold text-right">Access Level</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border)]">
+                              {scopeInspection.effectiveScopes.map((sc) => (
+                                <tr key={sc.name}>
+                                  <td className="py-1.5 px-2.5 font-bold text-[var(--ink)]">{sc.name}</td>
+                                  <td className="py-1.5 px-2.5 text-[var(--ink-muted)]">
+                                    {sc.resource && sc.action ? `${sc.resource} / ${sc.action}` : '—'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-[var(--ink-muted)]">
+                                    {sc.sources.map((src) => SCOPE_SOURCE_LABELS[src]).join(' · ')}
+                                  </td>
+                                  <td
+                                    className={`py-1.5 px-2.5 text-right font-bold uppercase ${
+                                      sc.risk === 'privileged'
+                                        ? 'text-red-500'
+                                        : sc.risk === 'write'
+                                          ? 'text-amber-500'
+                                          : 'text-emerald-500'
+                                    }`}
+                                  >
+                                    {sc.isWildcard ? 'Wildcard' : sc.risk}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <div className="p-2.5 border border-dashed border-[var(--border)] text-[11px] text-[var(--ink-muted)]">
+                          No scopes found in token metadata or JWT claims.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Interactive Permission Validator */}
+                  {permissionValidation && (
+                    <div
+                      data-testid="oauth-permission-validator"
+                      className="pt-3 border-t border-[var(--border)] space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label
+                          htmlFor="oauth-required-scopes"
+                          className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink)]"
+                        >
+                          Permission Validator
+                        </label>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {OAUTH_PERMISSION_PRESETS.map((preset) => (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setRequiredScopesInput(preset.scopes)}
+                              className="px-2 py-0.5 border border-[var(--border-strong)] bg-[var(--surface)] hover:border-[var(--accent)] text-[10px] uppercase text-[var(--ink-muted)] hover:text-[var(--ink)] whitespace-nowrap"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <input
+                        id="oauth-required-scopes"
+                        data-testid="oauth-required-scopes"
+                        type="text"
+                        value={requiredScopesInput}
+                        onChange={(e) => setRequiredScopesInput(e.target.value)}
+                        placeholder="Enter required scopes separated by spaces or commas (e.g. sandbox:read admin:delete)"
+                        className="w-full border border-[var(--border-strong)] bg-[var(--surface)] text-[var(--ink)] px-2.5 py-1.5 text-xs font-mono"
+                      />
+
+                      <div
+                        data-testid="oauth-validation-verdict"
+                        className={`px-3 py-2 border flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+                          permissionValidation.effectiveStatus === 'pass'
+                            ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-500'
+                            : permissionValidation.effectiveStatus === 'expired'
+                              ? 'border-amber-500/45 bg-amber-500/10 text-amber-500'
+                              : permissionValidation.effectiveStatus === 'fail'
+                                ? 'border-red-500/45 bg-red-500/10 text-red-500'
+                                : 'border-[var(--border)] bg-[var(--surface)] text-[var(--ink-muted)]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {permissionValidation.effectiveStatus === 'pass' ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          ) : permissionValidation.effectiveStatus === 'expired' ? (
+                            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          ) : permissionValidation.effectiveStatus === 'fail' ? (
+                            <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          ) : (
+                            <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          )}
+                          <span className="font-bold uppercase shrink-0">
+                            {permissionValidation.effectiveStatus === 'pass'
+                              ? 'PASS'
+                              : permissionValidation.effectiveStatus === 'expired'
+                                ? 'EXPIRED'
+                                : permissionValidation.effectiveStatus === 'fail'
+                                  ? 'FAIL'
+                                  : 'READY'}
+                          </span>
+                          <span className="text-[var(--ink)] truncate">{permissionValidation.summary}</span>
+                        </div>
+                        {permissionValidation.checks.length > 0 && (
+                          <span className="font-bold tabular-nums shrink-0">
+                            {permissionValidation.grantedCount} / {permissionValidation.checks.length} granted
+                          </span>
+                        )}
+                      </div>
+
+                      {permissionValidation.checks.length > 0 && (
+                        <div
+                          data-testid="oauth-validation-rows"
+                          className="border border-[var(--border)] bg-[var(--surface)] overflow-x-auto"
+                        >
+                          <table className="w-full text-left text-[11px] font-mono">
+                            <thead className="bg-[var(--sidebar-bg)] text-[10px] uppercase text-[var(--ink-muted)] border-b border-[var(--border)]">
+                              <tr>
+                                <th className="py-1.5 px-2.5 font-bold">Required Permission</th>
+                                <th className="py-1.5 px-2.5 font-bold">Result</th>
+                                <th className="py-1.5 px-2.5 font-bold text-right">Match Rule</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[var(--border)]">
+                              {permissionValidation.checks.map((row) => (
+                                <tr key={row.permission}>
+                                  <td className="py-1.5 px-2.5 font-bold text-[var(--ink)]">{row.permission}</td>
+                                  <td
+                                    className={`py-1.5 px-2.5 font-bold uppercase ${
+                                      row.status === 'granted' ? 'text-emerald-500' : 'text-red-500'
+                                    }`}
+                                  >
+                                    {row.status === 'granted' ? 'GRANTED' : 'MISSING'}
+                                  </td>
+                                  <td className="py-1.5 px-2.5 text-right text-[var(--ink-muted)]">
+                                    {row.matchType === 'exact'
+                                      ? 'Exact match'
+                                      : row.matchType === 'wildcard'
+                                        ? `Wildcard via ${row.matchedBy}`
+                                        : 'Not granted'}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {decodedJwt?.isJwt ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[var(--border)]">
                       <div>
                         <div className="text-[10px] uppercase text-[var(--ink-muted)] mb-1">JWT Header</div>
                         <pre className="p-2 border border-[var(--border)] bg-[var(--surface)] text-[11px] whitespace-pre-wrap break-all text-[var(--ink)]">
@@ -424,7 +718,7 @@ export const OAuthVaultPanel: React.FC<OAuthVaultPanelProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="text-[11px] text-[var(--ink-muted)]">
+                    <div className="text-[11px] text-[var(--ink-muted)] pt-2 border-t border-[var(--border)]">
                       Opaque bearer token (not a 3-part JWT). Scope: {selectedToken.scope || 'none specified'}
                     </div>
                   )}

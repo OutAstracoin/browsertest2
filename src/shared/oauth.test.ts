@@ -1,19 +1,35 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyOAuthScope,
   decodeJwtPreview,
   findMatchingOAuthToken,
   injectOAuthTokenHeader,
+  inspectOAuthTokenScopes,
   isOAuthTokenExpired,
   maskOAuthToken,
+  matchGrantedScope,
+  parseScopeList,
   redactAuthorizationHeaders,
+  validateOAuthPermissions,
 } from './oauth';
 import type { OAuthTokenEntry } from './types';
 
-function makeSampleJwt(expEpochSec: number): string {
+function makeSampleJwt(
+  expEpochSec: number,
+  extraPayload: Record<string, unknown> = {},
+  headerOverride: Record<string, unknown> = {},
+): string {
   const b64url = (obj: unknown) =>
     Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
-  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ sub: 'qa-user', scope: 'read write', exp: expEpochSec })}.sig1234`;
+  return `${b64url({ alg: 'HS256', typ: 'JWT', ...headerOverride })}.${b64url({
+    sub: 'qa-user',
+    iss: 'prismqa-auth',
+    aud: ['prismqa-api'],
+    scope: 'read write',
+    exp: expEpochSec,
+    ...extraPayload,
+  })}.sig1234`;
 }
 
 describe('OAuth token vault helpers', () => {
@@ -104,5 +120,82 @@ describe('OAuth token vault helpers', () => {
       const result = injectOAuthTokenHeader('https://example.test/', {}, [{ ...token, headerName }]);
       assert.deepEqual(result.headers, {});
     }
+  });
+
+  it('inspects scopes across metadata, scope, scp, permissions, and roles and flags drift/risks', () => {
+    assert.deepEqual(parseScopeList('sandbox:read, orders:write;\nsandbox:read'), [
+      'sandbox:read',
+      'orders:write',
+    ]);
+    assert.equal(classifyOAuthScope('sandbox:read').risk, 'standard');
+    assert.equal(classifyOAuthScope('orders:write').risk, 'write');
+    assert.equal(classifyOAuthScope('admin:delete').risk, 'privileged');
+    assert.equal(classifyOAuthScope('sandbox:*').isWildcard, true);
+
+    const richToken: OAuthTokenEntry = {
+      ...tokens[0],
+      scope: 'sandbox:read legacy:scope',
+      accessToken: makeSampleJwt(
+        futureExp,
+        {
+          scope: 'sandbox:read sandbox:*',
+          scp: ['orders:write'],
+          permissions: ['billing:export'],
+          realm_access: { roles: ['qa-auditor'] },
+        },
+        { alg: 'none' },
+      ),
+    };
+
+    const inspection = inspectOAuthTokenScopes(richToken);
+    assert.equal(inspection.isJwt, true);
+    assert.equal(inspection.subject, 'qa-user');
+    assert.equal(inspection.issuer, 'prismqa-auth');
+    assert.deepEqual(inspection.audience, ['prismqa-api']);
+    assert.equal(inspection.drift.hasDrift, true);
+    assert.deepEqual(inspection.drift.onlyInMetadata, ['legacy:scope']);
+    assert.ok(inspection.drift.onlyInJwt.includes('orders:write'));
+
+    const codes = inspection.notices.map((n) => n.code);
+    assert.ok(codes.includes('UNSIGNED_JWT'));
+    assert.ok(codes.includes('SCOPE_DRIFT'));
+    assert.ok(codes.includes('WILDCARD_SCOPE'));
+    assert.ok(codes.includes('PRIVILEGED_SCOPE'));
+  });
+
+  it('validates exact, namespace wildcard, missing, and expired permissions accurately', () => {
+    assert.equal(matchGrantedScope('sandbox:read', 'sandbox:read'), 'exact');
+    assert.equal(matchGrantedScope('sandbox:orders:write', 'sandbox:*'), 'wildcard');
+    assert.equal(matchGrantedScope('admin:users', 'sandbox:*'), null);
+    assert.equal(matchGrantedScope('anything:here', '*'), 'wildcard');
+
+    const wildcardToken: OAuthTokenEntry = {
+      ...tokens[0],
+      scope: 'sandbox:* orders:read',
+      accessToken: makeSampleJwt(futureExp, { scope: 'sandbox:* orders:read' }),
+    };
+
+    const passRes = validateOAuthPermissions(wildcardToken, 'orders:read sandbox:write');
+    assert.equal(passRes.effectiveStatus, 'pass');
+    assert.equal(passRes.allGranted, true);
+    assert.equal(passRes.grantedCount, 2);
+    assert.equal(passRes.checks[0].matchType, 'exact');
+    assert.equal(passRes.checks[1].matchType, 'wildcard');
+    assert.equal(passRes.checks[1].matchedBy, 'sandbox:*');
+
+    const failRes = validateOAuthPermissions(wildcardToken, 'orders:read admin:delete');
+    assert.equal(failRes.effectiveStatus, 'fail');
+    assert.equal(failRes.allGranted, false);
+    assert.equal(failRes.missingCount, 1);
+    assert.equal(failRes.checks[1].status, 'missing');
+
+    const expiredToken: OAuthTokenEntry = {
+      ...wildcardToken,
+      accessToken: makeSampleJwt(pastExp, { scope: 'sandbox:* orders:read' }),
+    };
+    const expiredRes = validateOAuthPermissions(expiredToken, 'orders:read');
+    assert.equal(expiredRes.allGranted, true);
+    assert.equal(expiredRes.isExpired, true);
+    assert.equal(expiredRes.effectiveStatus, 'expired');
   });
 });

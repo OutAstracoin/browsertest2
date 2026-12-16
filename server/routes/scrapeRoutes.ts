@@ -14,7 +14,7 @@ import { asyncRoute, HttpError, type WorkbenchContext } from '../context';
 import { normalizeScrapeZipOptions, parseScrapeZipOptionsFromQuery } from '../workspaceService';
 
 export function registerScrapeRoutes(app: Express, ctx: WorkbenchContext): void {
-  const { workspaceService, chromium, scrapeLogger, getActiveProfile, getScrapeConfig, broadcastWs } = ctx;
+  const { workspaceService, chromium, scrapeLogger, getActiveProfile, getScrapeConfig, getStatePayload, broadcastWs } = ctx;
 
   app.get('/api/scrape/state', (_req, res) => {
     const cfg = normalizeScrapeConfig(getScrapeConfig());
@@ -38,6 +38,7 @@ export function registerScrapeRoutes(app: Express, ctx: WorkbenchContext): void 
         scrapeConfig: cfg,
       }));
       await chromium.updateRuntimePolicies({ scrapeConfig: cfg });
+      broadcastWs({ type: 'state-sync', payload: getStatePayload() });
       res.json({ workspace: nextWorkspace });
     }, 400),
   );

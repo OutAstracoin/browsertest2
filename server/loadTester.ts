@@ -7,7 +7,6 @@ import {
   summarizeLoadTestSamples,
   validateLoadTestTargetUrl,
 } from '../src/shared/loadTest';
-import { buildProfileExtraHeaders } from '../src/shared/rules';
 import type {
   BrowserProfile,
   LoadTestConfig,
@@ -15,6 +14,11 @@ import type {
   LoadTestRunSummary,
   LoadTestSample,
 } from '../src/shared/types';
+import {
+  abortableDelay,
+  buildProbeRequestHeaders,
+  executeTimedHttpRequest,
+} from './httpProbeRunner';
 
 export class LoadTestRunner extends EventEmitter {
   private localOrigin: string;
@@ -126,98 +130,45 @@ export class LoadTestRunner extends EventEmitter {
       this.emit('progress', snap);
     };
 
-    const profileHeaders = config.respectProfileHeaders ? buildProfileExtraHeaders(profile) : {};
-
     const executeOne = async (seq: number): Promise<void> => {
       const target = enabledTargets[seq % enabledTargets.length];
       if (!target) return;
-      const reqHeaders: Record<string, string> = {
-        ...profileHeaders,
-        ...target.headers,
-      };
-      if (config.respectProfileHeaders && profile.userAgent && !reqHeaders['user-agent'] && !reqHeaders['User-Agent']) {
-        reqHeaders['User-Agent'] = profile.userAgent;
-      }
-
       const method = target.method || 'GET';
-      const canHaveBody = method !== 'GET' && method !== 'HEAD';
-      const reqStart = performance.now();
+      const reqHeaders = buildProbeRequestHeaders({
+        profile,
+        respectProfileHeaders: Boolean(config.respectProfileHeaders),
+        targetHeaders: target.headers,
+      });
 
-      const perReqAbort = new AbortController();
-      const timeoutHandle = setTimeout(() => perReqAbort.abort(new Error('Request timed out')), config.timeoutMs);
-      const onParentAbort = () => perReqAbort.abort(new Error('Aborted by user'));
-      controller.signal.addEventListener('abort', onParentAbort, { once: true });
+      const outcome = await executeTimedHttpRequest({
+        url: target.url,
+        method,
+        headers: reqHeaders,
+        body: target.body || undefined,
+        timeoutMs: config.timeoutMs,
+        timeoutMessage: 'Request timed out',
+        parentSignal: controller.signal,
+      });
 
-      try {
-        const res = await fetch(target.url, {
-          method,
-          headers: reqHeaders,
-          body: canHaveBody && target.body ? target.body : undefined,
-          signal: perReqAbort.signal,
-          redirect: 'follow',
-        });
-        const buf = await res.arrayBuffer();
-        const finishedPerf = performance.now();
-        const durationMs = Math.max(1, Math.round(finishedPerf - reqStart));
-        samples.push({
-          seq: seq + 1,
-          timestamp: new Date().toISOString(),
-          elapsedMs: Math.max(0, Math.round(finishedPerf - startedPerf)),
-          targetId: target.id,
-          method,
-          url: target.url,
-          status: res.status,
-          durationMs,
-          sizeBytes: buf.byteLength,
-          rateLimited: res.status === 429,
-          retryAfter: res.headers.get('retry-after') || undefined,
-        });
-      } catch (err) {
-        const finishedPerf = performance.now();
-        const durationMs = Math.max(1, Math.round(finishedPerf - reqStart));
-        samples.push({
-          seq: seq + 1,
-          timestamp: new Date().toISOString(),
-          elapsedMs: Math.max(0, Math.round(finishedPerf - startedPerf)),
-          targetId: target.id,
-          method,
-          url: target.url,
-          status: 0,
-          durationMs,
-          sizeBytes: 0,
-          rateLimited: false,
-          error: err instanceof Error ? err.message : 'Network error',
-        });
-      } finally {
-        clearTimeout(timeoutHandle);
-        controller.signal.removeEventListener('abort', onParentAbort);
-      }
+      samples.push({
+        seq: seq + 1,
+        timestamp: new Date().toISOString(),
+        elapsedMs: Math.max(0, Math.round(outcome.finishedPerf - startedPerf)),
+        targetId: target.id,
+        method,
+        url: target.url,
+        status: outcome.status,
+        durationMs: outcome.durationMs,
+        sizeBytes: outcome.sizeBytes,
+        rateLimited: outcome.status === 429,
+        retryAfter: outcome.retryAfter,
+        ...(outcome.error ? { error: outcome.error } : {}),
+      });
 
       maybeEmitProgress(false);
     };
 
     const rampController = new AbortController();
-
-    const abortableDelay = (ms: number, extraSignal?: AbortSignal): Promise<void> =>
-      new Promise((resolve) => {
-        if (ms <= 0 || controller.signal.aborted || extraSignal?.aborted) {
-          resolve();
-          return;
-        }
-        const onAbort = () => {
-          clearTimeout(timer);
-          controller.signal.removeEventListener('abort', onAbort);
-          extraSignal?.removeEventListener('abort', onAbort);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          controller.signal.removeEventListener('abort', onAbort);
-          extraSignal?.removeEventListener('abort', onAbort);
-          resolve();
-        }, ms);
-        controller.signal.addEventListener('abort', onAbort, { once: true });
-        extraSignal?.addEventListener('abort', onAbort, { once: true });
-      });
 
     // Reset before launching so worker counter reflects exact live workers
     liveActiveWorkers = 0;
@@ -225,7 +176,7 @@ export class LoadTestRunner extends EventEmitter {
     const worker = async (workerIndex: number): Promise<void> => {
       const startDelayMs = computeWorkerStartDelayMs(workerIndex, workerCount, rampUpSec);
       if (startDelayMs > 0) {
-        await abortableDelay(startDelayMs, rampController.signal);
+        await abortableDelay(startDelayMs, [controller.signal, rampController.signal]);
       }
       if (controller.signal.aborted || nextIndex >= config.totalRequests) {
         return;
@@ -246,7 +197,7 @@ export class LoadTestRunner extends EventEmitter {
           }
           await executeOne(seq);
           if (config.delayBetweenRequestsMs > 0 && !controller.signal.aborted && nextIndex < config.totalRequests) {
-            await abortableDelay(config.delayBetweenRequestsMs);
+            await abortableDelay(config.delayBetweenRequestsMs, [controller.signal]);
           }
         }
       } finally {

@@ -6,10 +6,10 @@ import { SidebarNav } from './components/SidebarNav';
 import { TopBar } from './components/TopBar';
 import { VaultLockScreen } from './components/VaultLockScreen';
 import { WorkbenchPanelRouter } from './components/WorkbenchPanelRouter';
+import { useInspectorActions } from './hooks/useInspectorActions';
 import { useWorkbenchState } from './hooks/useWorkbenchState';
 import { workbenchApi } from './services/workbenchApi';
 import { toggleOfflineThrottling } from './shared/throttling';
-import type { InterceptorResolution, ProxyHeaderRule, RequestInterceptorConfig } from './shared/types';
 
 export default function App() {
   const isPopout = useMemo(() => {
@@ -18,6 +18,7 @@ export default function App() {
   }, []);
 
   const wb = useWorkbenchState();
+  const inspectorActions = useInspectorActions(wb);
 
   if (!wb.vault.unlocked) {
     return (
@@ -164,64 +165,14 @@ export default function App() {
                 interceptorConfig={wb.interceptorConfig}
                 pendingIntercepts={wb.pendingIntercepts}
                 proxyHeaderRules={wb.proxyHeaderRules}
-                onSaveProxyHeader={async (rule: Partial<ProxyHeaderRule>) => {
-                  const res = await workbenchApi.saveProxyHeader(rule);
-                  wb.applyWorkspaceSnapshot(res.workspace);
-                  wb.showToast(
-                    res.rule.enabled
-                      ? `Persistent header "${res.rule.name}" active for ${res.rule.scope === 'all' ? 'all proxy requests' : res.rule.domainPattern}.`
-                      : `Paused persistent header "${res.rule.name}".`,
-                  );
-                }}
-                onDeleteProxyHeader={async (id: string) => {
-                  const res = await workbenchApi.deleteProxyHeader(id);
-                  wb.applyWorkspaceSnapshot(res.workspace);
-                  wb.showToast('Deleted persistent proxy header rule.');
-                }}
-                onBulkProxyHeaders={async (action: 'enable-all' | 'disable-all' | 'clear') => {
-                  const res = await workbenchApi.bulkProxyHeaders(action);
-                  wb.applyWorkspaceSnapshot(res.workspace);
-                  wb.showToast(
-                    action === 'clear'
-                      ? 'Cleared all persistent proxy header rules.'
-                      : action === 'enable-all'
-                        ? 'Enabled all persistent proxy header rules.'
-                        : 'Paused all persistent proxy header rules.',
-                  );
-                }}
-                onVerifyProxyHeaders={() => {
-                  void wb.handleNavigate('/sandbox/privacy-probe');
-                  wb.showToast(
-                    'Navigated to Privacy & Header Echo Probe — inspect Network tab to verify injected headers.',
-                  );
-                }}
-                onUpdateInterceptorConfig={async (cfg: RequestInterceptorConfig) => {
-                  const prevEnabled = wb.interceptorConfig.enabled;
-                  const res = await workbenchApi.updateInterceptorConfig(cfg);
-                  wb.applyWorkspaceSnapshot(res.workspace);
-                  wb.setPendingIntercepts(res.pendingIntercepts || []);
-                  if (cfg.enabled !== prevEnabled) {
-                    wb.showToast(
-                      cfg.enabled
-                        ? 'Request Interceptor enabled — matching requests will pause for inspection.'
-                        : 'Request Interceptor disabled — queued requests forwarded.',
-                    );
-                  }
-                }}
-                onResolveIntercept={async (requestId: string, resolution: InterceptorResolution) => {
-                  const res = await workbenchApi.resolveIntercept(requestId, resolution);
-                  wb.setPendingIntercepts(res.pendingIntercepts || []);
-                }}
-                onForwardAllIntercepts={async () => {
-                  const res = await workbenchApi.forwardAllIntercepts();
-                  wb.setPendingIntercepts(res.pendingIntercepts || []);
-                  wb.showToast(`Forwarded ${res.forwarded} paused request(s).`);
-                }}
-                onDropAllIntercepts={async () => {
-                  const res = await workbenchApi.dropAllIntercepts();
-                  wb.setPendingIntercepts(res.pendingIntercepts || []);
-                  wb.showToast(`Dropped ${res.dropped} paused request(s).`);
-                }}
+                onSaveProxyHeader={inspectorActions.onSaveProxyHeader}
+                onDeleteProxyHeader={inspectorActions.onDeleteProxyHeader}
+                onBulkProxyHeaders={inspectorActions.onBulkProxyHeaders}
+                onVerifyProxyHeaders={inspectorActions.onVerifyProxyHeaders}
+                onUpdateInterceptorConfig={inspectorActions.onUpdateInterceptorConfig}
+                onResolveIntercept={inspectorActions.onResolveIntercept}
+                onForwardAllIntercepts={inspectorActions.onForwardAllIntercepts}
+                onDropAllIntercepts={inspectorActions.onDropAllIntercepts}
                 onExportHar={() => wb.handleDownloadHar(true)}
                 onExportPostman={wb.handleDownloadPostman}
                 onExportShellScript={wb.handleDownloadShellScript}
@@ -232,25 +183,10 @@ export default function App() {
                 }}
                 onNotify={wb.showToast}
                 onRefreshCookies={() => void wb.refreshCookies()}
-                onAddCookie={async (cookie) => {
-                  const res = await workbenchApi.addCookie(cookie);
-                  wb.setCookies(res.cookies);
-                  wb.showToast(`Set cookie ${cookie.name}.`);
-                }}
-                onDeleteCookie={async (name, domain, path) => {
-                  const res = await workbenchApi.deleteCookie(name, domain, path);
-                  wb.setCookies(res.cookies);
-                }}
-                onClearCookies={async () => {
-                  const res = await workbenchApi.clearCookies();
-                  wb.setCookies(res.cookies);
-                  wb.showToast('Cleared all Chromium cookies.');
-                }}
-                onClearLogs={async (target) => {
-                  await workbenchApi.clearLogs(target);
-                  if (target === 'network') wb.setNetworkLogs([]);
-                  if (target === 'console') wb.setConsoleLogs([]);
-                }}
+                onAddCookie={inspectorActions.onAddCookie}
+                onDeleteCookie={inspectorActions.onDeleteCookie}
+                onClearCookies={inspectorActions.onClearCookies}
+                onClearLogs={inspectorActions.onClearLogs}
               />
             </div>
           ) : (

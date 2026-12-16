@@ -6,7 +6,6 @@ import {
   evaluateFuzzResponse,
   summarizeFuzzResults,
 } from '../src/shared/apiFuzzer';
-import { buildProfileExtraHeaders } from '../src/shared/rules';
 import type {
   BrowserProfile,
   FuzzCaseResult,
@@ -14,6 +13,7 @@ import type {
   FuzzRunConfig,
   FuzzRunSummary,
 } from '../src/shared/types';
+import { buildProbeRequestHeaders, executeTimedHttpRequest } from './httpProbeRunner';
 
 export class ApiFuzzRunner extends EventEmitter {
   private localOrigin: string;
@@ -99,66 +99,36 @@ export class ApiFuzzRunner extends EventEmitter {
       this.emit('progress', snap);
     };
 
-    const profileHeaders = buildProfileExtraHeaders(profile);
-
     const executeOne = async (mutation: FuzzMutationCase): Promise<void> => {
-      const reqHeaders: Record<string, string> = {
-        ...profileHeaders,
-        ...mutation.headers,
-      };
-      if (profile.userAgent && !reqHeaders['user-agent'] && !reqHeaders['User-Agent']) {
-        reqHeaders['User-Agent'] = profile.userAgent;
-      }
+      const reqHeaders = buildProbeRequestHeaders({
+        profile,
+        respectProfileHeaders: true,
+        targetHeaders: mutation.headers,
+      });
 
-      const method = mutation.method || 'GET';
-      const canHaveBody = method !== 'GET' && method !== 'HEAD';
-      const reqStart = performance.now();
+      const outcome = await executeTimedHttpRequest({
+        url: mutation.url,
+        method: mutation.method || 'GET',
+        headers: reqHeaders,
+        body: mutation.body,
+        timeoutMs: config.timeoutMs,
+        timeoutMessage: 'Fuzz probe timed out',
+        parentSignal: controller.signal,
+        maxTextSnippetBytes: 1600,
+      });
 
-      const perReqAbort = new AbortController();
-      const timeoutHandle = setTimeout(() => perReqAbort.abort(new Error('Fuzz probe timed out')), config.timeoutMs);
-      const onParentAbort = () => perReqAbort.abort(new Error('Aborted by user'));
-      controller.signal.addEventListener('abort', onParentAbort, { once: true });
-
-      try {
-        const res = await fetch(mutation.url, {
-          method,
-          headers: reqHeaders,
-          body: canHaveBody && mutation.body !== undefined ? mutation.body : undefined,
-          signal: perReqAbort.signal,
-          redirect: 'follow',
-        });
-        const buf = await res.arrayBuffer();
-        const durationMs = Math.max(1, Math.round(performance.now() - reqStart));
-        const snippet = Buffer.from(buf).toString('utf8', 0, Math.min(buf.byteLength, 1600));
-        const evaluated = evaluateFuzzResponse({
-          mutation,
-          status: res.status,
-          durationMs,
-          sizeBytes: buf.byteLength,
-          responseSnippet: snippet,
-        });
-        results.push({
-          ...evaluated,
-          timestamp: new Date().toISOString(),
-        });
-      } catch (err) {
-        const durationMs = Math.max(1, Math.round(performance.now() - reqStart));
-        const evaluated = evaluateFuzzResponse({
-          mutation,
-          status: 0,
-          durationMs,
-          sizeBytes: 0,
-          responseSnippet: '',
-          error: err instanceof Error ? err.message : 'Network error',
-        });
-        results.push({
-          ...evaluated,
-          timestamp: new Date().toISOString(),
-        });
-      } finally {
-        clearTimeout(timeoutHandle);
-        controller.signal.removeEventListener('abort', onParentAbort);
-      }
+      const evaluated = evaluateFuzzResponse({
+        mutation,
+        status: outcome.status,
+        durationMs: outcome.durationMs,
+        sizeBytes: outcome.sizeBytes,
+        responseSnippet: outcome.responseSnippet ?? '',
+        ...(outcome.error ? { error: outcome.error } : {}),
+      });
+      results.push({
+        ...evaluated,
+        timestamp: new Date().toISOString(),
+      });
 
       maybeEmitProgress(false);
     };

@@ -2,24 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import {
-  DEFAULT_CONSOLE_EVAL_TIMEOUT_MS,
-  formatCdpEvaluation,
-  truncateConsoleOutput,
-  type CdpExceptionDetailsLike,
-  type CdpRemoteObjectLike,
-} from '../src/shared/consoleTerminal';
 import { resolveProfileDeviceMetrics } from '../src/shared/devices';
-import { isAllowedInternalOrigin } from '../src/shared/electronConfig';
-import {
-  clampMockDelayMs,
-  clampMockStatusCode,
-  getStatusTextForCode,
-  matchMockRule,
-  normalizeMockResponseHeaders,
-} from '../src/shared/mockRules';
-import { findMatchingOAuthToken, injectOAuthTokenHeader, redactAuthorizationHeaders } from '../src/shared/oauth';
-import { applyProxyHeaderRules } from '../src/shared/proxyHeaders';
 import {
   buildExtensionInitScripts,
   buildPrivacyInitScript,
@@ -27,7 +10,6 @@ import {
   buildRuntimeTelemetryScript,
   normalizeNavigationUrl,
   profileDirectoryName,
-  shouldBlockScriptUrl,
 } from '../src/shared/rules';
 import { resolveMaxAssetSizeBytes } from '../src/shared/scrapeAssets';
 import { clampCpuThrottleRate, profileNetworkSettings, resolveCdpNetworkConditions } from '../src/shared/throttling';
@@ -42,21 +24,16 @@ import type {
   InterceptedRequest,
   InterceptorResolution,
   MacroStep,
-  MessagingRecord,
   MockRule,
-  NetworkLogEntry,
   OAuthTokenEntry,
   PluginDefinition,
   ProxyHeaderRule,
   RequestInterceptorConfig,
   SavedSessionState,
   ScrapeConfig,
-  ScriptCompilationEvent,
   ScriptMonitorConfig,
   StorageChangeRecord,
   ThrottlingConfig,
-  WebSocketConnectionInfo,
-  WebSocketFrameEntry,
 } from '../src/shared/types';
 import {
   CdpClient,
@@ -66,36 +43,27 @@ import {
   resolveChromiumExecutable,
 } from './cdpClient';
 import { ChromiumAutomationRunner } from './chromiumAutomation';
+import { attachTabCdpListeners, type ChromiumTabState } from './chromiumCdpListeners';
 import {
   captureSessionSnapshotFromCdp,
   collectPageAssetsFromCdp,
   collectStorageSnapshotFromCdp,
   restoreSessionSnapshotToCdp,
   type PageAssetCollectionResult,
-  type SessionRestoreScript,
   type StorageSnapshotResult,
 } from './chromiumCollector';
+import { evaluateConsoleExpressionOnCdp } from './chromiumConsoleEval';
 import { RequestInterceptorManager, type ResolveInterceptResult } from './interceptorManager';
-
-const MAX_PENDING_CDP_REQUESTS = 500;
 
 let cdpLogSeq = 0;
 let tabCounter = 0;
 
-interface TabSession {
-  id: string;
+interface TabSession extends ChromiumTabState {
   targetId: string;
   cdp: CdpClient;
-  url: string;
-  title: string;
   privacyInitScriptId: string | null;
   telemetryScriptId: string | null;
   extensionScriptId: string | null;
-  sessionRestoreScript: SessionRestoreScript | null;
-  wsUrls: Map<string, { url: string; createdAt: string; frameCount: number }>;
-  cdpPendingRequests: Map<string, { url: string; method: string; startMs: number; headers: Record<string, string>; type: string; postData?: string }>;
-  cdpAssetCandidates: Map<string, { url: string; pageUrl: string; mimeType: string; cdpResourceType: string; status: number }>;
-  mockedNetworkOverrides: Map<string, { ruleName: string; bodySnippet: string }>;
 }
 
 export class ChromiumEngine extends EventEmitter {
@@ -522,550 +490,57 @@ export class ChromiumEngine extends EventEmitter {
   }
 
   private wireTabCdpListeners(tab: TabSession): void {
-    const cdp = tab.cdp;
-
-    cdp.on('Page.screencastFrame', async (params: Record<string, unknown>) => {
-      const sessionId = Number(params.sessionId);
-      const data = String(params.data || '');
-      const metadata = (params.metadata || {}) as { deviceWidth?: number; deviceHeight?: number };
-      try {
-        await cdp.send('Page.screencastFrameAck', { sessionId });
-      } catch {
-        // Ignore if closed
-      }
-      if (data && tab.id === this.activeTabId) {
-        this.lastFrameBase64 = data;
-        this.emit('frame', {
-          data,
-          width: metadata.deviceWidth || this.activeProfile.viewportWidth,
-          height: metadata.deviceHeight || this.activeProfile.viewportHeight,
-        });
-      }
+    attachTabCdpListeners(tab, {
+      getActiveTabId: () => this.activeTabId,
+      getActiveProfile: () => this.activeProfile,
+      getScrapeConfig: () => this.scrapeConfig,
+      getScriptMonitorConfig: () => this.scriptMonitorConfig,
+      getOAuthTokens: () => this.oauthTokens,
+      getMockRules: () => this.mockRules,
+      getProxyHeaderRules: () => this.proxyHeaderRules,
+      interceptor: this.interceptor,
+      nextSeq: () => ++cdpLogSeq,
+      setLastFrame: (base64) => {
+        this.lastFrameBase64 = base64;
+      },
+      emitEvent: (event, payload) => {
+        this.emit(event, payload);
+      },
+      emitTabsChanged: () => {
+        this.emitTabsChanged();
+      },
+      onTabLoaded: async () => {
+        await this.handleTabLoadComplete(tab);
+      },
     });
+  }
 
-    cdp.on('Page.frameNavigated', (params: Record<string, unknown>) => {
-      const frame = params.frame as { parentId?: string; url?: string } | undefined;
-      if (frame && !frame.parentId && frame.url) {
-        tab.url = frame.url;
-        if (tab.id === this.activeTabId) {
-          this.emit('navigated', { url: frame.url });
-        }
+  private async handleTabLoadComplete(tab: TabSession): Promise<void> {
+    await this.syncRecordingFlag(tab);
+    try {
+      const res = await tab.cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
+        expression: 'document.title',
+        returnByValue: true,
+      });
+      if (res.result?.value) {
+        tab.title = res.result.value;
         this.emitTabsChanged();
       }
-    });
-
-    cdp.on('Page.domContentEventFired', () => {
-      // The first matching document consumed the restore. Later reloads must
-      // keep the site's changes instead of replaying the old snapshot.
-      const script = tab.sessionRestoreScript;
-      if (script && isAllowedInternalOrigin(tab.url, script.origin)) {
-        tab.sessionRestoreScript = null;
-        void cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.identifier })
-          .catch(() => {
-            if (!tab.sessionRestoreScript) tab.sessionRestoreScript = script;
-          });
-      }
-    });
-
-    cdp.on('Page.loadEventFired', async () => {
-      await this.syncRecordingFlag(tab);
-      try {
-        const res = await cdp.send<{ result?: { value?: string } }>('Runtime.evaluate', {
-          expression: 'document.title',
-          returnByValue: true,
-        });
-        if (res.result?.value) {
-          tab.title = res.result.value;
-          this.emitTabsChanged();
-        }
-      } catch {
-        // Ignore
-      }
-      if (tab !== this.getActiveTab()) return;
-      await this.captureSingleFrameFallback();
-      if (tab !== this.getActiveTab()) return;
-      await this.detectCookieMutations(tab);
-      if (tab !== this.getActiveTab() || !this.activeProfile.autoSaveSession || !tab.url.startsWith('http')) return;
-      const profileId = this.activeProfile.id;
-      try {
-        const snapshot = await this.captureSessionSnapshot();
-        this.emit('auto-session-saved', { profileId, snapshot });
-      } catch {
-        // A tab may have closed or navigated before its storage was readable.
-      }
-    });
-
-    cdp.on('Runtime.bindingCalled', (params: Record<string, unknown>) => {
-      if (typeof params.payload !== 'string') return;
-      if (params.name === '__prismRecordAction') {
-        try {
-          const step = JSON.parse(params.payload) as Omit<MacroStep, 'id' | 'enabled'>;
-          this.emit('macro-step-recorded', {
-            id: `rec-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-            action: step.action,
-            selector: step.selector,
-            value: step.value,
-            description: step.description || `${step.action} ${step.selector || ''}`,
-            enabled: true,
-          } satisfies MacroStep);
-        } catch {
-          // Ignore
-        }
-      } else if (params.name === '__prismStorageTelemetry') {
-        try {
-          const payload = JSON.parse(params.payload) as Omit<StorageChangeRecord, 'id' | 'timestamp'>;
-          this.emit('storage-change', {
-            id: `stg-${++cdpLogSeq}`,
-            timestamp: new Date().toISOString(),
-            ...payload,
-          } satisfies StorageChangeRecord);
-        } catch {
-          // Ignore
-        }
-      } else if (params.name === '__prismMessageTelemetry') {
-        try {
-          const payload = JSON.parse(params.payload) as Omit<MessagingRecord, 'id' | 'timestamp'>;
-          this.emit('messaging', {
-            id: `msg-${++cdpLogSeq}`,
-            timestamp: new Date().toISOString(),
-            ...payload,
-          } satisfies MessagingRecord);
-        } catch {
-          // Ignore
-        }
-      } else if (params.name === '__prismScriptEvent') {
-        try {
-          const payload = JSON.parse(params.payload) as Omit<ScriptCompilationEvent, 'id' | 'timestamp'>;
-          this.emit('script-event', {
-            id: `scr-${++cdpLogSeq}`,
-            timestamp: new Date().toISOString(),
-            ...payload,
-          } satisfies ScriptCompilationEvent);
-        } catch {
-          // Ignore
-        }
-      }
-    });
-
-    cdp.on('Runtime.consoleAPICalled', (params: Record<string, unknown>) => {
-      const type = String(params.type || 'log');
-      const args = Array.isArray(params.args) ? params.args : [];
-      const text = args
-        .map((a: { value?: unknown; description?: string }) =>
-          a.value !== undefined ? String(a.value) : a.description || '',
-        )
-        .join(' ');
-      this.emit('console', {
-        id: `con-${++cdpLogSeq}`,
-        timestamp: new Date().toISOString(),
-        level: type === 'error' ? 'error' : type === 'warning' ? 'warn' : 'info',
-        source: 'browser',
-        message: text || '[console]',
-      } satisfies ConsoleLogEntry);
-    });
-
-    cdp.on('Runtime.exceptionThrown', (params: Record<string, unknown>) => {
-      const details = params.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
-      this.emit('console', {
-        id: `exc-${++cdpLogSeq}`,
-        timestamp: new Date().toISOString(),
-        level: 'error',
-        source: 'browser',
-        message: details?.exception?.description || details?.text || 'Uncaught browser exception',
-      } satisfies ConsoleLogEntry);
-    });
-
-    // Network + WebSocket telemetry
-    cdp.on('Network.requestWillBeSent', (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      const req = params.request as { url?: string; method?: string; headers?: Record<string, string>; postData?: string } | undefined;
-      if (!requestId || !req?.url) return;
-      tab.cdpPendingRequests.set(requestId, {
-        url: req.url,
-        method: req.method || 'GET',
-        startMs: Date.now(),
-        headers: req.headers || {},
-        type: String(params.type || 'Other').toLowerCase(),
-        postData: typeof req.postData === 'string' ? req.postData.slice(0, 4000) : undefined,
-      });
-      if (tab.cdpPendingRequests.size > MAX_PENDING_CDP_REQUESTS) {
-        const oldestKey = tab.cdpPendingRequests.keys().next().value;
-        if (oldestKey) tab.cdpPendingRequests.delete(oldestKey);
-      }
-    });
-
-    cdp.on('Network.loadingFailed', (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      if (!requestId) return;
-      tab.cdpPendingRequests.delete(requestId);
-      tab.cdpAssetCandidates.delete(requestId);
-      tab.mockedNetworkOverrides.delete(requestId);
-    });
-
-    cdp.on('Network.responseReceived', (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      const pending = tab.cdpPendingRequests.get(requestId);
-      const resp = params.response as {
-        url?: string;
-        status?: number;
-        statusText?: string;
-        mimeType?: string;
-        headers?: Record<string, string>;
-        encodedDataLength?: number;
-      } | undefined;
-      if (!pending || !resp) return;
-      let parsed: URL | null = null;
-      try {
-        parsed = new URL(resp.url || pending.url);
-      } catch {
-        parsed = null;
-      }
-      const mockOverride = tab.mockedNetworkOverrides.get(requestId);
-      if (mockOverride) tab.mockedNetworkOverrides.delete(requestId);
-
-      // Track finished response body candidate for passive live asset scraping
-      if (
-        this.scrapeConfig.enabled &&
-        this.scrapeConfig.captureAssets !== false &&
-        parsed &&
-        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-        (resp.status || 200) < 400
-      ) {
-        tab.cdpAssetCandidates.set(requestId, {
-          url: parsed.toString(),
-          pageUrl: tab.url || parsed.toString(),
-          mimeType: resp.mimeType || resp.headers?.['content-type'] || resp.headers?.['Content-Type'] || 'application/octet-stream',
-          cdpResourceType: String(params.type || pending.type || 'Other'),
-          status: resp.status || 200,
-        });
-        if (tab.cdpAssetCandidates.size > 150) {
-          const oldest = tab.cdpAssetCandidates.keys().next().value;
-          if (oldest) tab.cdpAssetCandidates.delete(oldest);
-        }
-      }
-
-      if (parsed && parsed.protocol === 'https:') {
-        this.emit('cdp-network', {
-          id: `cdp-${requestId}`,
-          timestamp: new Date().toISOString(),
-          method: pending.method,
-          url: parsed.toString(),
-          host: parsed.host,
-          path: parsed.pathname + parsed.search,
-          status: resp.status || 200,
-          statusText: resp.statusText || 'OK',
-          type: pending.type === 'xhr' || pending.type === 'fetch' ? 'xhr' : 'document',
-          source: 'cdp',
-          route: mockOverride
-            ? `Mock Rule · ${mockOverride.ruleName}`
-            : this.activeProfile.upstreamProxy.enabled
-              ? `Middleman Tunnel -> ${this.activeProfile.upstreamProxy.protocol || 'http'}://${this.activeProfile.upstreamProxy.host}:${this.activeProfile.upstreamProxy.port}`
-              : 'Middleman Tunnel (Decrypted via CDP)',
-          durationMs: Date.now() - pending.startMs,
-          sizeBytes: resp.encodedDataLength || 0,
-          requestHeaders: redactAuthorizationHeaders(pending.headers, findMatchingOAuthToken(pending.url, this.oauthTokens)?.headerName),
-          responseHeaders: resp.headers || {},
-          requestBody: pending.postData,
-          ...(mockOverride ? { responseBodySnippet: mockOverride.bodySnippet, pluginTags: [`Mock:${mockOverride.ruleName}`] } : {}),
-        } satisfies NetworkLogEntry);
-      }
-      tab.cdpPendingRequests.delete(requestId);
-    });
-
-    cdp.on('Network.loadingFinished', (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      if (!requestId) return;
-      const candidate = tab.cdpAssetCandidates.get(requestId);
-      if (!candidate) return;
-      tab.cdpAssetCandidates.delete(requestId);
-
-      const maxBytes = resolveMaxAssetSizeBytes(this.scrapeConfig);
-      const encodedLen = Number(params.encodedDataLength || 0);
-      if (encodedLen > maxBytes) return;
-
-      void tab.cdp
-        .send<{ body?: string; base64Encoded?: boolean }>('Network.getResponseBody', { requestId })
-        .then((bodyRes) => {
-          if (typeof bodyRes.body !== 'string') return;
-          const buf = bodyRes.base64Encoded
-            ? Buffer.from(bodyRes.body, 'base64')
-            : Buffer.from(bodyRes.body, 'utf8');
-          if (buf.length === 0 || buf.length > maxBytes) return;
-          this.emit('scraped-asset', {
-            url: candidate.url,
-            pageUrl: candidate.pageUrl,
-            mimeType: candidate.mimeType,
-            cdpResourceType: candidate.cdpResourceType,
-            data: buf,
-            source: 'cdp-network',
-            status: candidate.status,
-          });
-        })
-        .catch(() => {
-          // Body may already be evicted or unavailable for redirects/no-content responses
-        });
-    });
-
-    cdp.on('Network.webSocketCreated', (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      const url = String(params.url || '');
-      if (requestId && url) {
-        const createdAt = new Date().toISOString();
-        tab.wsUrls.set(requestId, { url, createdAt, frameCount: 0 });
-        this.emit('ws-connection', {
-          id: requestId,
-          url,
-          status: 'open',
-          createdAt,
-          frameCount: 0,
-        } satisfies WebSocketConnectionInfo);
-      }
-    });
-
-    const emitWsFrame = (direction: 'sent' | 'received', params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      const frame = params.response as { opcode?: number; payloadData?: string } | undefined;
-      const meta = tab.wsUrls.get(requestId);
-      const url = meta?.url || tab.url;
-      if (meta) {
-        meta.frameCount += 1;
-        this.emit('ws-connection', {
-          id: requestId,
-          url: meta.url,
-          status: 'open',
-          createdAt: meta.createdAt,
-          frameCount: meta.frameCount,
-        } satisfies WebSocketConnectionInfo);
-      }
-      const opcode = typeof frame?.opcode === 'number' ? frame.opcode : 1;
-      const isBinary = opcode === 2;
-      const rawData = String(frame?.payloadData || '');
-      const byteLength = isBinary
-        ? Buffer.from(rawData, 'base64').length
-        : Buffer.byteLength(rawData, 'utf8');
-      const timestamp = new Date().toISOString();
-
-      this.emit('ws-frame', {
-        id: `wsf-${++cdpLogSeq}`,
-        connectionId: requestId || 'ws-default',
-        timestamp,
-        direction,
-        url,
-        opcode,
-        format: isBinary ? 'binary' : 'text',
-        ...(isBinary
-          ? { payloadBase64: rawData.slice(0, 65536) }
-          : { payloadText: rawData.slice(0, 65536) }),
-        byteLength,
-      } satisfies WebSocketFrameEntry);
-
-      this.emit('messaging', {
-        id: `ws-${cdpLogSeq}`,
-        timestamp,
-        transport: 'websocket',
-        direction,
-        url,
-        opcode: isBinary ? 'binary(2)' : String(opcode),
-        payload: isBinary ? `[Binary ${byteLength} bytes] base64:${rawData.slice(0, 240)}` : rawData.slice(0, 1000),
-      } satisfies MessagingRecord);
-    };
-
-    cdp.on('Network.webSocketFrameSent', (params: Record<string, unknown>) => {
-      emitWsFrame('sent', params);
-    });
-
-    cdp.on('Network.webSocketFrameReceived', (params: Record<string, unknown>) => {
-      emitWsFrame('received', params);
-    });
-
-    cdp.on('Network.webSocketClosed', (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      const meta = tab.wsUrls.get(requestId);
-      if (meta) {
-        this.emit('ws-connection', {
-          id: requestId,
-          url: meta.url,
-          status: 'closed',
-          createdAt: meta.createdAt,
-          closedAt: new Date().toISOString(),
-          frameCount: meta.frameCount,
-        } satisfies WebSocketConnectionInfo);
-        tab.wsUrls.delete(requestId);
-      }
-    });
-
-    // Script compilation / generation / build detection via V8 Debugger.scriptParsed
-    cdp.on('Debugger.scriptParsed', (params: Record<string, unknown>) => {
-      if (!this.scriptMonitorConfig.enabled) return;
-      const scriptUrl = String(params.url || '');
-      if (scriptUrl.startsWith('chrome-extension://') || scriptUrl.startsWith('devtools://')) return;
-      const lengthBytes = Number(params.length || 0);
-      const scriptLanguage = String(params.scriptLanguage || 'JavaScript') === 'WebAssembly' ? 'WebAssembly' : 'JavaScript';
-      const sourceMapUrl = typeof params.sourceMapURL === 'string' && params.sourceMapURL ? params.sourceMapURL : undefined;
-      const hash = typeof params.hash === 'string' ? params.hash.slice(0, 16) : undefined;
-      const isModule = Boolean(params.isModule);
-
-      // Ignore tiny telemetry wrappers injected by PrismQA itself
-      if (!scriptUrl && lengthBytes > 3000 && Number(params.startLine || 0) === 0) {
-        return;
-      }
-
-      let kind: ScriptCompilationEvent['kind'] = 'inline-script';
-      if (scriptLanguage === 'WebAssembly') {
-        kind = 'wasm';
-      } else if (sourceMapUrl) {
-        kind = 'bundler-sourcemap';
-      } else if (scriptUrl.startsWith('blob:')) {
-        kind = 'worker-blob';
-      } else if (scriptUrl && scriptUrl !== tab.url) {
-        kind = 'external-script';
-      }
-
-      const blocked = shouldBlockScriptUrl(scriptUrl, this.scriptMonitorConfig);
-
-      this.emit('script-event', {
-        id: `dbg-${++cdpLogSeq}`,
-        timestamp: new Date().toISOString(),
-        url: scriptUrl || tab.url,
-        kind,
-        language: scriptLanguage,
-        lengthBytes,
-        blocked,
-        sourceMapUrl,
-        hash,
-        snippet: `${isModule ? 'ES Module' : 'Classic'} parsed at line ${Number(params.startLine || 0)}`,
-      } satisfies ScriptCompilationEvent);
-    });
-
-    // External Script URL Blocking & Request Interceptor via CDP Fetch interception
-    cdp.on('Fetch.requestPaused', async (params: Record<string, unknown>) => {
-      const requestId = String(params.requestId || '');
-      const req = params.request as {
-        url?: string;
-        method?: string;
-        headers?: Record<string, string>;
-        postData?: string;
-      } | undefined;
-      const reqUrl = String(req?.url || '');
-      const reqMethod = String(req?.method || 'GET').toUpperCase();
-      const resourceType = String(params.resourceType || '');
-
-      try {
-        if (
-          this.scriptMonitorConfig.enabled &&
-          (resourceType === 'Script' || shouldBlockScriptUrl(reqUrl, this.scriptMonitorConfig)) &&
-          shouldBlockScriptUrl(reqUrl, this.scriptMonitorConfig)
-        ) {
-          this.emit('script-event', {
-            id: `blk-${++cdpLogSeq}`,
-            timestamp: new Date().toISOString(),
-            url: reqUrl,
-            kind: 'external-script',
-            language: 'JavaScript',
-            lengthBytes: 0,
-            blocked: true,
-            snippet: 'Blocked external script network fetch before V8 compilation',
-          } satisfies ScriptCompilationEvent);
-          await cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
-          return;
-        }
-
-        const oauthOutcome = injectOAuthTokenHeader(reqUrl, req?.headers || {}, this.oauthTokens);
-        const headerOutcome = applyProxyHeaderRules(reqUrl, oauthOutcome.headers, this.proxyHeaderRules);
-        const effectiveHeaders = headerOutcome.headers;
-
-        // Evaluate enabled Mock Rules (works cleanly for both loopback HTTP and HTTPS targets)
-        const matchedMock = matchMockRule(reqUrl, reqMethod, this.mockRules);
-        if (matchedMock) {
-          const mockStart = Date.now();
-          const delayMs = clampMockDelayMs(matchedMock.delayMs);
-          if (delayMs > 0) {
-            await new Promise((r) => setTimeout(r, delayMs));
-          }
-          const statusCode = clampMockStatusCode(matchedMock.statusCode);
-          const headersMap = normalizeMockResponseHeaders(matchedMock.responseHeaders);
-          const responseHeaders = Object.entries(headersMap).map(([name, value]) => ({ name, value }));
-          const bodyStr = matchedMock.responseBody ?? '';
-          const bodyBase64 = Buffer.from(bodyStr, 'utf8').toString('base64');
-
-          const networkId = typeof params.networkId === 'string' ? params.networkId : '';
-          let parsedMockUrl: URL | null = null;
-          try {
-            parsedMockUrl = new URL(reqUrl);
-          } catch {
-            parsedMockUrl = null;
-          }
-
-          if (parsedMockUrl?.protocol === 'https:' && networkId) {
-            tab.mockedNetworkOverrides.set(networkId, {
-              ruleName: matchedMock.name,
-              bodySnippet: bodyStr.slice(0, 4000),
-            });
-          } else if (parsedMockUrl) {
-            this.emit('cdp-network', {
-              id: `mock-${++cdpLogSeq}`,
-              timestamp: new Date().toISOString(),
-              method: reqMethod,
-              url: parsedMockUrl.toString(),
-              host: parsedMockUrl.host,
-              path: parsedMockUrl.pathname + parsedMockUrl.search,
-              status: statusCode,
-              statusText: getStatusTextForCode(statusCode),
-              type: resourceType === 'XHR' || resourceType === 'Fetch' ? 'xhr' : 'document',
-              source: 'cdp',
-              route: `Mock Rule · ${matchedMock.name}`,
-              durationMs: Date.now() - mockStart,
-              sizeBytes: Buffer.byteLength(bodyStr, 'utf8'),
-              requestHeaders: redactAuthorizationHeaders(effectiveHeaders, oauthOutcome.matchedToken?.headerName),
-              responseHeaders: headersMap,
-              requestBody: typeof req?.postData === 'string' ? req.postData.slice(0, 2000) : undefined,
-              responseBodySnippet: bodyStr.slice(0, 4000),
-              pluginTags: [
-                ...headerOutcome.matchedRules.map((r) => `Hdr:${r.name}`),
-                `Mock:${matchedMock.name}`,
-              ],
-            } satisfies NetworkLogEntry);
-          }
-
-          await cdp.send('Fetch.fulfillRequest', {
-            requestId,
-            responseCode: statusCode,
-            responseHeaders,
-            body: bodyBase64,
-          });
-          return;
-        }
-
-        if (this.interceptor.shouldPause(reqUrl, reqMethod, resourceType)) {
-          const item: InterceptedRequest = {
-            requestId,
-            tabId: tab.id,
-            timestamp: new Date().toISOString(),
-            method: reqMethod,
-            url: reqUrl,
-            resourceType,
-            headers: effectiveHeaders,
-            postData: typeof req?.postData === 'string' ? req.postData : undefined,
-          };
-          await this.interceptor.pauseRequest(item, cdp);
-          return;
-        }
-
-        if (oauthOutcome.matchedToken || headerOutcome.matchedRules.length > 0) {
-          await cdp.send('Fetch.continueRequest', {
-            requestId,
-            headers: Object.entries(effectiveHeaders)
-              .filter(([k]) => k.trim().length > 0)
-              .map(([name, value]) => ({ name, value: String(value) })),
-          });
-          return;
-        }
-
-        await cdp.send('Fetch.continueRequest', { requestId });
-      } catch {
-        // Ignore if request/tab already closed
-      }
-    });
+    } catch {
+      // Ignore
+    }
+    if (tab !== this.getActiveTab()) return;
+    await this.captureSingleFrameFallback();
+    if (tab !== this.getActiveTab()) return;
+    await this.detectCookieMutations(tab);
+    if (tab !== this.getActiveTab() || !this.activeProfile.autoSaveSession || !tab.url.startsWith('http')) return;
+    const profileId = this.activeProfile.id;
+    try {
+      const snapshot = await this.captureSessionSnapshot();
+      this.emit('auto-session-saved', { profileId, snapshot });
+    } catch {
+      // A tab may have closed or navigated before its storage was readable.
+    }
   }
 
   private async detectCookieMutations(tab: TabSession): Promise<void> {
@@ -1558,108 +1033,14 @@ export class ChromiumEngine extends EventEmitter {
     if (!active) {
       throw new Error('Chromium browser is not running yet.');
     }
-
-    const timeoutMs = options?.timeoutMs ?? DEFAULT_CONSOLE_EVAL_TIMEOUT_MS;
-    const awaitPromise = options?.awaitPromise !== false;
-    const startedAt = Date.now();
-
-    type RawEvalResp = {
-      result?: CdpRemoteObjectLike & { objectId?: string };
-      exceptionDetails?: CdpExceptionDetailsLike;
-    };
-
-    const evalPromise = active.cdp.send<RawEvalResp>('Runtime.evaluate', {
+    const result = await evaluateConsoleExpressionOnCdp(
+      active.cdp,
+      { id: active.id, url: active.url },
       expression,
-      includeCommandLineAPI: true,
-      awaitPromise,
-      returnByValue: false,
-      generatePreview: true,
-      userGesture: true,
-      timeout: timeoutMs,
-    });
-
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const timeoutGuard = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error(`Console evaluation timed out after ${timeoutMs}ms.`));
-      }, timeoutMs + 1500);
-    });
-
-    let raw: RawEvalResp;
-    try {
-      raw = await Promise.race([evalPromise, timeoutGuard]);
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
-
-    const durationMs = Date.now() - startedAt;
-    const objectId = raw.result?.objectId;
-
-    // Safely serialize plain objects/arrays without re-evaluating user code
-    let enrichedResult: CdpRemoteObjectLike | undefined = raw.result;
-    if (
-      !raw.exceptionDetails &&
-      objectId &&
-      raw.result?.type === 'object' &&
-      raw.result.subtype !== 'null' &&
-      raw.result.subtype !== 'node' &&
-      raw.result.subtype !== 'error' &&
-      raw.result.className !== 'Window'
-    ) {
-      try {
-        const serialized = await active.cdp.send<{ result?: { value?: string } }>('Runtime.callFunctionOn', {
-          objectId,
-          returnByValue: true,
-          functionDeclaration: `function() {
-            const seen = new WeakSet();
-            try {
-              const out = JSON.stringify(this, (_k, v) => {
-                if (typeof v === 'bigint') return v.toString() + 'n';
-                if (typeof v === 'function') return '[Function ' + (v.name || 'anonymous') + ']';
-                if (typeof v === 'object' && v !== null) {
-                  if (seen.has(v)) return '[Circular]';
-                  seen.add(v);
-                }
-                return v;
-              }, 2);
-              return typeof out === 'string' ? out.slice(0, 32500) : null;
-            } catch {
-              return null;
-            }
-          }`,
-        });
-        if (typeof serialized.result?.value === 'string' && serialized.result.value.length > 0) {
-          enrichedResult = {
-            ...raw.result,
-            description: truncateConsoleOutput(serialized.result.value),
-            value: undefined,
-            preview: undefined,
-          };
-        }
-      } catch {
-        // Fall back to CDP preview/description
-      }
-    }
-
-    if (objectId) {
-      void active.cdp.send('Runtime.releaseObject', { objectId }).catch(() => {});
-    }
-
-    const formatted = formatCdpEvaluation(enrichedResult, raw.exceptionDetails);
+      options,
+    );
     setTimeout(() => void this.captureSingleFrameFallback(), 120);
-
-    return {
-      ok: formatted.ok,
-      expression,
-      resultType: formatted.resultType,
-      subtype: formatted.subtype,
-      output: formatted.output,
-      error: formatted.error,
-      durationMs,
-      tabId: active.id,
-      url: active.url,
-      timestamp: new Date().toISOString(),
-    };
+    return result;
   }
 
   public async runAutomationSteps(steps: MacroStep[]): Promise<{ ok: boolean; completed: number; message: string }> {

@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  FileSpreadsheet,
+  FileText,
   Gauge,
   Play,
   Plus,
@@ -13,7 +15,13 @@ import {
   Timer,
   Trash2,
 } from 'lucide-react';
+import { workbenchApi } from '../services/workbenchApi';
 import { networkLogsToReplayTargets } from '../shared/loadTest';
+import {
+  buildLoadTestCsvReport,
+  buildLoadTestPdfReport,
+  buildLoadTestReportFilename,
+} from '../shared/loadTestReport';
 import type {
   BrowserProfile,
   LoadTestConfig,
@@ -22,6 +30,7 @@ import type {
   LoadTestSuite,
   NetworkLogEntry,
 } from '../shared/types';
+import { triggerClientBlobDownload, triggerClientDownload } from '../utils/apiClient';
 import { LoadTestLiveCharts } from './LoadTestLiveCharts';
 
 interface LoadTestPanelProps {
@@ -209,10 +218,33 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
 
   const handleResetSandboxLimiter = async () => {
     try {
-      await fetch('/api/sandbox/rate-limited?reset=1', { method: 'POST' });
+      await workbenchApi.resetSandboxRateLimiter();
       onNotify('Reset sandbox rate-limit sliding window.');
     } catch {
       setErrorMsg('Unable to reset sandbox rate limiter.');
+    }
+  };
+
+  const handleExportReportCsv = (run: LoadTestRunSummary) => {
+    try {
+      const csv = buildLoadTestCsvReport(run);
+      const filename = buildLoadTestReportFilename(run.suiteName, 'csv');
+      triggerClientDownload(csv, filename, 'text/csv;charset=utf-8');
+      onNotify(`Exported CSV load test summary (${filename}).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to export CSV report.');
+    }
+  };
+
+  const handleExportReportPdf = (run: LoadTestRunSummary) => {
+    try {
+      const pdfBytes = buildLoadTestPdfReport(run);
+      const filename = buildLoadTestReportFilename(run.suiteName, 'pdf');
+      const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' });
+      triggerClientBlobDownload(blob, filename);
+      onNotify(`Exported PDF load test summary (${filename}).`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to export PDF report.');
     }
   };
 
@@ -641,9 +673,29 @@ export const LoadTestPanel: React.FC<LoadTestPanelProps> = ({
                 <span className="tabular-nums">{(displayRun.elapsedMs / 1000).toFixed(2)}s elapsed</span>
               </div>
 
-              <span className="text-xs font-mono tabular-nums text-[var(--ink-muted)]">
-                {displayRun.completedRequests} / {displayRun.plannedRequests} requests ({progressPct}%)
-              </span>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <span className="text-xs font-mono tabular-nums text-[var(--ink-muted)] mr-1">
+                  {displayRun.completedRequests} / {displayRun.plannedRequests} requests ({progressPct}%)
+                </span>
+                <button
+                  type="button"
+                  data-testid="lt-export-csv"
+                  onClick={() => handleExportReportCsv(displayRun)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)] whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="lt-export-pdf"
+                  onClick={() => handleExportReportPdf(displayRun)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[var(--border-strong)] bg-[var(--surface-elevated)] hover:border-[var(--accent)] font-mono text-[11px] uppercase text-[var(--ink)] whitespace-nowrap shrink-0"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[var(--accent)]" aria-hidden="true" />
+                  <span>Export PDF</span>
+                </button>
+              </div>
             </div>
 
             {displayRun.status === 'running' && (

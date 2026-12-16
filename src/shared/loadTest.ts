@@ -1,3 +1,4 @@
+import { isPrivateOrBlockedHost } from './networkSafety';
 import type {
   LoadTestConfig,
   LoadTestEndpointStats,
@@ -23,22 +24,6 @@ const HOP_BY_HOP_HEADERS = new Set([
   'upgrade',
   'content-length',
 ]);
-
-function isPrivateOrBlockedIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return false;
-  }
-  const [a, b] = parts;
-  if (a === 10) return true;
-  if (a === 127) return true;
-  if (a === 0) return true;
-  if (a === 169 && b === 254) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true;
-  return false;
-}
 
 export function validateLoadTestTargetUrl(
   rawUrl: string,
@@ -80,18 +65,7 @@ export function validateLoadTestTargetUrl(
     };
   }
 
-  if (
-    hostLower === 'localhost' ||
-    hostLower === 'metadata.google.internal' ||
-    hostLower.endsWith('.internal') ||
-    hostLower.endsWith('.local') ||
-    hostLower === '::1' ||
-    hostLower === '[::1]' ||
-    hostLower.startsWith('[fe80:') ||
-    hostLower.startsWith('[fc') ||
-    hostLower.startsWith('[fd') ||
-    isPrivateOrBlockedIpv4(hostLower)
-  ) {
+  if (isPrivateOrBlockedHost(hostLower)) {
     return { valid: false, error: 'Private, loopback, and metadata addresses are blocked for replay.' };
   }
 
